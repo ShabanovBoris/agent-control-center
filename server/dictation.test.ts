@@ -33,7 +33,7 @@ test('локальный CLI получает WAV по stdin и русский �
   t.after(() => rm(root, { recursive: true, force: true }));
   const cli = join(root, 'whisper cli');
   const cache = join(root, 'models--ggerganov--whisper.cpp/snapshots/test');
-  const env = { ACC_WHISPER_CLI: cli, HF_HUB_CACHE: root };
+  const env = { ACC_WHISPER_CLI: cli, HF_HUB_CACHE: root, ACC_STATE_DIR: root, ACC_WHISPER_AUTO_INSTALL: '0' };
   const pcm = voice.toString('base64');
   const signal = new AbortController().signal;
   assert.equal(await transcribe(Buffer.alloc(second).toString('base64'), signal, env), '');
@@ -41,7 +41,7 @@ test('локальный CLI получает WAV по stdin и русский �
   await mkdir(cache, { recursive: true });
   const quantized = join(cache, 'ggml-large-v3-turbo-q8_0.bin');
   const full = join(cache, 'ggml-large-v3-turbo.bin');
-  await writeFile(quantized, '');
+  await writeFile(quantized, 'quantized');
   await assert.rejects(transcribe(pcm, signal, env), /whisper-cli/);
   await writeFile(cli, [
     '#!/bin/sh',
@@ -51,7 +51,7 @@ test('локальный CLI получает WAV по stdin и русский �
     'echo "  Привет из $2  "',
   ].join('\n'), { mode: 0o700 });
   assert.equal(await transcribe(pcm, signal, env), 'Привет из ' + quantized);
-  await writeFile(full, '');
+  await writeFile(full, 'full');
   assert.equal(await transcribe(pcm, signal, env), 'Привет из ' + full);
   assert.equal(await transcribe(pcm, signal, { ...env, ACC_WHISPER_MODEL: quantized }), 'Привет из ' + quantized);
 });
@@ -75,4 +75,32 @@ test('отмена адресована записи, прерывает про�
   await assert.rejects(running, { name: 'AbortError' });
   await t.waitFor(() => assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' }));
   await assert.rejects(transcribe(pcm, new AbortController().signal, { ...env, ACC_WHISPER_MODEL: join(root, 'missing') }), /ACC_WHISPER_MODEL/);
+});
+
+test('при отказе буфера Metal та же запись распознаётся на CPU один раз, другие ошибки не повторяются', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'acc-voice-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const cli = join(root, 'cli');
+  const env = { ACC_WHISPER_CLI: cli, ACC_WHISPER_MODEL: cli };
+  const pcm = voice.toString('base64');
+  const signal = new AbortController().signal;
+  const statuses: string[] = [];
+  await writeFile(cli, [
+    '#!/bin/sh',
+    'echo "$*" >> "$0.calls"',
+    'cat > "$0.input"',
+    'case " $* " in *" -ng "*) echo "Получилось"; exit 0;; esac',
+    'echo "ggml_backend_metal_buffer_type_alloc_buffer: failed to allocate Metal buffer" >&2',
+    'exit 1',
+  ].join('\n'), { mode: 0o700 });
+  assert.equal(await transcribe(pcm, signal, env, text => statuses.push(text)), 'Получилось');
+  assert.match(statuses.at(-1)!, /CPU/);
+  assert.deepEqual(await readFile(cli + '.input'), dictationWav(pcm));
+  const calls = (await readFile(cli + '.calls', 'utf8')).trim().split('\n');
+  assert.equal(calls.length, 2);
+  assert.doesNotMatch(calls[0]!, /-ng/);
+  assert.match(calls[1]!, /-ng/);
+  await writeFile(cli, '#!/bin/sh\necho error >> "$0.calls"\necho "bad model" >&2\nexit 1');
+  await assert.rejects(transcribe(pcm, signal, env), /Не удалось распознать/);
+  assert.equal((await readFile(cli + '.calls', 'utf8')).trim().split('\n').length, 3);
 });

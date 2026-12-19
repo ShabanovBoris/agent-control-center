@@ -8,6 +8,7 @@
     "host:wbllm": "node --import tsx scripts/start-responses-host.ts wbllm",
     "host:glm": "node --import tsx scripts/start-responses-host.ts glm",
     "update:agents": "node scripts/update-agents.mjs",
+    "setup:whisper": "node --import tsx scripts/setup-whisper.ts",
     "restart:services": "node --import tsx scripts/restart-services.ts",
     "up": "node --import tsx scripts/up.ts",
     "autostart:install": "node --import tsx scripts/autostart.ts install",

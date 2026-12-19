@@ -6,7 +6,7 @@ import { expect, test } from './support/fixtures';
 test.use({ launchOptions: { args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'] }, permissions: ['microphone'] });
 
 async function setup(page: Page) {
-  const recordings: { id: number; bytes: number; reply(text: string): void }[] = [];
+  const recordings: { id: number; bytes: number; progress(status: string): void; reply(text: string): void }[] = [];
   const cancellations: number[] = [];
   const inputs: string[] = [];
   await page.routeWebSocket('**/ws', socket => {
@@ -20,6 +20,7 @@ async function setup(page: Page) {
       if (call?.op === 'transcribe') {
         recordings.push({
           id, bytes: Buffer.from(call.pcmBase64, 'base64').length,
+          progress: status => socket.send(JSON.stringify({ t: 'transcriptionProgress', id, status })),
           reply: text => socket.send(JSON.stringify({ t: 'result', id, ok: true, data: text })),
         });
         return;
@@ -49,6 +50,9 @@ test('диктовка заменяет выделение в черновике
   await record(app);
   await expect.poll(() => recordings.length).toBe(1);
   expect(recordings[0]!.bytes).toBeGreaterThan(16_000);
+  recordings[0]!.progress('Собираем whisper-cli…');
+  await expect(app.getByText('Собираем whisper-cli…')).toBeVisible();
+  await expect(draft).toHaveValue('Проверь код!');
   recordings[0]!.reply('русский текст');
   await expect(draft).toHaveValue('Проверь русский текст!');
   await expect(draft).toBeFocused();
@@ -73,11 +77,17 @@ test('отмена записи и уход к списку с телефона 
   await expect(mic).toBeEnabled();
   await record(app);
   await expect.poll(() => recordings.length).toBe(1);
+  recordings[0]!.progress('Загружаем модель (1,62 ГБ) · 63%');
+  await expect(app.getByText('Загружаем модель (1,62 ГБ) · 63%')).toBeVisible();
+  await expect(app.getByRole('button', { name: 'Отменить диктовку' })).toBeInViewport();
+  expect(await app.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
   await backToSessionList(app);
   await expect.poll(() => cancellations).toEqual([recordings[0]!.id]);
+  recordings[0]!.progress('Запоздалая установка');
   recordings[0]!.reply('чужой текст');
   await app.setViewportSize({ width: 1000, height: 800 });
   await expect(mic).toBeEnabled();
+  await expect(app.locator('.dictation-panel')).toHaveCount(0);
   await expect(draft).toHaveValue('Не потерять');
 });
 

@@ -98,17 +98,25 @@ test('отмена поиска шлёт cancelSearch и режет ожидан
 
 test('отмена диктовки игнорирует запоздалый текст и не отменяет другую запись', async () => {
   const controller = new AbortController();
-  const first = store.transcribe('AAAA', controller.signal);
+  const updates: string[] = [];
+  const first = store.transcribe('AAAA', controller.signal, text => updates.push(text));
   const { id, call } = JSON.parse(socket.sent.at(-1)!);
   assert.deepEqual(call, { op: 'transcribe', pcmBase64: 'AAAA' });
+  receive({ t: 'transcriptionProgress', id, status: 'Собираем whisper-cli…' });
+  socket.onmessage!({ data: JSON.stringify({ t: 'transcriptionProgress', id, status: false }) });
+  assert.deepEqual(updates, ['Собираем whisper-cli…']);
   controller.abort();
   await assert.rejects(first, { name: 'CallCancelled' });
   assert.deepEqual(JSON.parse(socket.sent.at(-1)!), { t: 'cancelTranscription', id });
-  const second = store.transcribe('AQID', new AbortController().signal);
+  const second = store.transcribe('AQID', new AbortController().signal, text => updates.push(text));
   const next = JSON.parse(socket.sent.at(-1)!);
+  receive({ t: 'transcriptionProgress', id, status: 'Старый запрос' });
   receive({ t: 'result', id, ok: true, data: 'старый' });
+  receive({ t: 'transcriptionProgress', id: next.id, status: 'Распознаём речь…' });
   receive({ t: 'result', id: next.id, ok: true, data: 'новый' });
+  receive({ t: 'transcriptionProgress', id: next.id, status: 'Запрос завершён' });
   assert.equal(await second, 'новый');
+  assert.deepEqual(updates, ['Собираем whisper-cli…', 'Распознаём речь…']);
 });
 
 test('ошибка поиска приходит как CallRejected с кодом хоста', async () => {

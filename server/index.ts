@@ -90,7 +90,7 @@ interface Browser {
   search?: { id: number; abort: AbortController };
   /** Текущий отчёт по расходу: отдельный слот, чтобы отчёт не рвал поиск. */
   usage?: { id: number; abort: AbortController };
-  transcription?: { id: number; abort: AbortController };
+  transcription?: { id: number; abort: AbortController; result: Promise<string> };
   updatePlan?: UpdatePlan;
 }
 const browsers = new Set<Browser>();
@@ -326,9 +326,13 @@ async function onMessage(browser: Browser, message: ClientMessage): Promise<void
         if (call.op === 'transcribe') {
           if (browser.transcription) throw new CallFailure('Предыдущая диктовка ещё обрабатывается.');
           const abort = new AbortController();
-          browser.transcription = { id: message.id, abort };
           try {
-            const text = await transcribe(call.pcmBase64, AbortSignal.any([browser.abort.signal, abort.signal]));
+            const signal = AbortSignal.any([browser.abort.signal, abort.signal]);
+            const result = transcribe(call.pcmBase64, signal, process.env, status => {
+              if (!signal.aborted) send(browser, { t: 'transcriptionProgress', id: message.id, status });
+            });
+            browser.transcription = { id: message.id, abort, result };
+            const text = await result;
             send(browser, { t: 'result', id: message.id, ok: true, data: text });
           } finally {
             browser.transcription = undefined;
@@ -501,11 +505,14 @@ async function shutdown(exitCode = 0): Promise<void> {
   clearInterval(terminalSweep);
   if (server.listening) server.close();
   if (phone?.server.listening) phone.server.close();
+  const transcriptions: Promise<string>[] = [];
   for (const browser of browsers) {
+    if (browser.transcription) transcriptions.push(browser.transcription.result);
     browser.transcription?.abort.abort();
     browser.socket.close();
   }
-  await hub.stop();
+  // Загрузчику нужно успеть сохранить недокачанную модель до process.exit.
+  await Promise.all([hub.stop(), Promise.allSettled(transcriptions)]);
   process.exit(exitCode);
 }
 process.on('SIGINT', () => void shutdown());

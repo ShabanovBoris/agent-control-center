@@ -560,13 +560,31 @@ Backend хранит состояние в `.local/session-user-state.json` (`AC
 при диктовке с телефона. Панель передаёт запись локальному Whisper через stdin,
 не сохраняет её на диске и не пересылает агентам. Язык распознавания — русский.
 
-Для диктовки нужен `whisper-cli` из whisper.cpp и модель Whisper Large v3 Turbo в формате GGML.
-Панель ищет CLI в `.local/bin`, `/opt/homebrew/bin`, `/usr/local/bin` и `PATH`. Модель ищется
-в кэше Hugging Face, который использует ScreenPipe, в каталоге
-`~/.cache/huggingface/hub/models--ggerganov--whisper.cpp/snapshots` с учётом `HF_HOME` и
-`HF_HUB_CACHE`. Приоритет у `ggml-large-v3-turbo.bin`, затем у `ggml-large-v3-turbo-q8_0.bin`.
-Для других путей задайте `ACC_WHISPER_CLI` и `ACC_WHISPER_MODEL` в окружении backend.
-Запускать ScreenPipe не требуется. Панель сама ничего не скачивает.
+На macOS при первой записи с речью backend автоматически подготовит недостающие
+компоненты. Установка начинается после остановки микрофона. Кнопка показывает этап и
+процент загрузки. Затем панель распознаёт эту же запись. Чтобы подготовить Mac заранее,
+например перед работой без интернета, выполните `npm run setup:whisper` из корня проекта.
+
+- Панель ищет `whisper-cli` в `.local/bin`, в каталоге установки, в `/opt/homebrew/bin`,
+  `/usr/local/bin` и `PATH`. Если CLI отсутствует, панель собирает его из
+  [whisper.cpp 1.9.6](https://github.com/ggml-org/whisper.cpp/releases/tag/v1.9.6).
+  Нужны Xcode или Apple Command Line Tools (`xcode-select --install`). Если нет CMake,
+  установщик временно скачает [CMake](https://cmake.org/download/). Homebrew и sudo не нужны.
+- Подходит модель Whisper Large v3 Turbo из кэша ScreenPipe в
+  `~/.cache/huggingface/hub/models--ggerganov--whisper.cpp/snapshots` с учётом `HF_HOME`
+  и `HF_HUB_CACHE`. Поддерживаются `ggml-large-v3-turbo.bin` и `ggml-large-v3-turbo-q8_0.bin`.
+  Если модели нет, панель скачает [полную модель с Hugging Face](https://huggingface.co/ggerganov/whisper.cpp/blob/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-large-v3-turbo.bin)
+  (1,62 ГБ). После отмены или обрыва связи следующая попытка продолжит загрузку из `.part`.
+- Загрузки проверяются по размеру и SHA-256. Установка хранится в `.local/whisper`
+  (или `$ACC_STATE_DIR/whisper`), отдельно от кэша ScreenPipe. Повторная диктовка работает
+  без интернета. Устанавливать и запускать ScreenPipe не требуется.
+- Если Metal не сможет выделить память, панель один раз повторит распознавание той же
+  записи на CPU. Диктовать заново не нужно.
+
+Чтобы указать собственные файлы, задайте `ACC_WHISPER_CLI` и/или `ACC_WHISPER_MODEL`
+в окружении backend. Явные пути имеют приоритет. Ошибка в них останавливает подготовку.
+Переменная `ACC_WHISPER_AUTO_INSTALL=0` отключает загрузки. Вне macOS нужна готовая
+установка CLI и модели.
 
 ## Терминал
 

@@ -4,7 +4,8 @@ import { encodeDictation, recordDictation, terminalDictation } from '../dictatio
 import { describeError, store } from '../store';
 
 type Phase =
-  | { kind: 'idle' | 'starting' | 'processing' }
+  | { kind: 'idle' | 'starting' }
+  | { kind: 'processing'; status: string }
   | { kind: 'recording'; stop(): void }
   | { kind: 'review'; text: string };
 
@@ -70,9 +71,9 @@ export function DictationButton({ terminal = false, disabled = false, onInsert }
     try {
       const audio = await recordDictation(signal, stop => setPhase({ kind: 'recording', stop }));
       signal.throwIfAborted();
-      setPhase({ kind: 'processing' });
+      setPhase({ kind: 'processing', status: 'Распознаём речь…' });
       const pcm = await encodeDictation(audio);
-      const result = await store.transcribe(pcm, signal);
+      const result = await store.transcribe(pcm, signal, status => setPhase({ kind: 'processing', status }));
       signal.throwIfAborted();
       const text = (terminal ? terminalDictation(result) : result).trim();
       if (!text) throw new Error('Речь не распознана. Попробуйте ещё раз ближе к микрофону.');
@@ -129,7 +130,7 @@ export function DictationButton({ terminal = false, disabled = false, onInsert }
             <>
               <span className="dictation-status" role="status">
                 <span className={recording ? 'dictation-dot' : 'dictation-spinner'} aria-hidden="true" />
-                {recording ? 'Идёт запись' : phase.kind === 'starting' ? 'Доступ к микрофону…' : 'Распознаём речь…'}
+                {phase.kind === 'processing' ? phase.status : recording ? 'Идёт запись' : 'Доступ к микрофону…'}
               </span>
               {recording && <RecordingTime />}
               <button type="button" className="icon-button dictation-cancel" aria-label="Отменить диктовку" title="Отменить диктовку (Esc)" onClick={cancel}>×</button>

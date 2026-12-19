@@ -345,6 +345,7 @@ export type ServerMessage =
   | { t: 'channelError'; hostId: string; uri: string; error: string; code?: number }
   | { t: 'sessionRemoved'; hostId: string; sessionUri: string; chatUris: string[] }
   | { t: 'sessionUserState'; state: SessionUserState }
+  | { t: 'transcriptionProgress'; id: number; status: string }
   | { t: 'result'; id: number; ok: true; data?: unknown }
   | { t: 'result'; id: number; ok: false; error: CallError };
 
@@ -472,6 +473,9 @@ export function parseServerMessage(raw: string): ServerMessage | undefined {
       // Нулевые и дробные счётчики — признак рассинхронизации: сообщение отбрасывается целиком,
       // чтобы клиент не показывал пустой badge и не терял pin из-за одной записи.
       if (!isSessionUserState(message.state)) return undefined;
+      break;
+    case 'transcriptionProgress':
+      if (typeof message.id !== 'number' || !Number.isFinite(message.id) || typeof message.status !== 'string') return undefined;
       break;
     case 'result': {
       const { id, ok, error } = message;

@@ -83,7 +83,12 @@ class Store {
   };
   private readonly listeners = new Set<() => void>();
   private readonly watches = new Map<string, Watch>();
-  private readonly pending = new Map<number, { resolve(data: unknown): void; reject(error: Error): void; cleanup(): void }>();
+  private readonly pending = new Map<number, {
+    resolve(data: unknown): void;
+    reject(error: Error): void;
+    cleanup(): void;
+    progress?(status: string): void;
+  }>();
   private socket: WebSocket | undefined;
   private nextId = 1;
   /** Растёт на каждом снимке канала: эмулятор по нему отличает новую точку отсчёта от action. */
@@ -199,7 +204,10 @@ class Store {
    * Отменяемые команды делят одну логику: обычный `call`
    * сигнал не принимает, чтобы случайно не оборвать `sendMessage`.
    */
-  private abortable<T>(call: Call, signal: AbortSignal, cancel: 'cancelSearch' | 'cancelUsage' | 'cancelTranscription'): Promise<T> {
+  private abortable<T>(
+    call: Call, signal: AbortSignal, cancel: 'cancelSearch' | 'cancelUsage' | 'cancelTranscription',
+    progress?: (status: string) => void,
+  ): Promise<T> {
     return new Promise<T>((resolve, reject) => {
       if (signal.aborted) {
         reject(new CallCancelled());
@@ -219,6 +227,7 @@ class Store {
       this.pending.set(id, {
         resolve: data => resolve(data as T),
         reject,
+        progress,
         cleanup: () => signal.removeEventListener('abort', onAbort),
       });
       this.send({ t: 'call', id, call });
@@ -233,8 +242,8 @@ class Store {
     return this.abortable({ op: 'usageReport', timeZone }, signal, 'cancelUsage');
   }
 
-  transcribe(pcmBase64: string, signal: AbortSignal): Promise<string> {
-    return this.abortable({ op: 'transcribe', pcmBase64 }, signal, 'cancelTranscription');
+  transcribe(pcmBase64: string, signal: AbortSignal, progress?: (status: string) => void): Promise<string> {
+    return this.abortable({ op: 'transcribe', pcmBase64 }, signal, 'cancelTranscription', progress);
   }
 
   cancelDirectoryPicker(): void {
@@ -390,6 +399,9 @@ class Store {
         return;
       case 'rejected':
         this.notify(`Хост отклонил действие ${message.actionType}: ${message.reason}`);
+        return;
+      case 'transcriptionProgress':
+        this.pending.get(message.id)?.progress?.(message.status);
         return;
       case 'result': {
         const pending = this.pending.get(message.id);
