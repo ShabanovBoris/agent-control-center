@@ -246,6 +246,7 @@ export function App() {
             host={overview.hosts.find(host => host.id === selection.hostId)}
             summary={selected?.summary}
             backendConnected={backendConnected}
+            visible={detailVisible}
             onClose={() => setSelection(null)}
             onShowSessions={() => setShowSessionList(true)}
             onOpenChat={chatUri => setSelection(current => current === selection

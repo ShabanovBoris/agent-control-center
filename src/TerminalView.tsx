@@ -80,6 +80,7 @@ export function TerminalView({ hosts, connected, overviewLoaded, onClose }: {
   /** Строки с `disposeTerminal` в полёте: их `×` заблокирована до ответа хоста. */
   const [closingBusy, setClosingBusy] = useState<ReadonlySet<string>>(() => new Set());
   const [formOpen, setFormOpen] = useState(false);
+  const [dictationSlot, setDictationSlot] = useState<HTMLDivElement | null>(null);
   const [formHostId, setFormHostId] = useState(() => readForm()?.hostId ?? '');
   const [formDirectory, setFormDirectory] = useState(() => readForm()?.directory ?? '');
   const [busy, setBusy] = useState(false);
@@ -476,6 +477,7 @@ export function TerminalView({ hosts, connected, overviewLoaded, onClose }: {
         <button className="mobile-back" aria-controls="sidebar" onClick={onClose}>‹ Сессии</button>
         <h2>Терминал</h2>
         <div className="terminal-actions">
+          <div className="dictation-slot" ref={setDictationSlot} />
           {!waitingOverview && !showForm && (
             <button type="button" className="terminal-new" disabled={busy} onClick={openForm}>Новый терминал</button>
           )}
@@ -524,6 +526,9 @@ export function TerminalView({ hosts, connected, overviewLoaded, onClose }: {
                           state={state}
                           epoch={view?.epoch}
                           active={paneActive}
+                          dictationSlot={paneActive && !showForm && !renameTarget && !view?.error && !closingBusy.has(key)
+                            && hosts.some(host => host.id === entry.hostId && host.status === 'connected' && !host.restarting)
+                            ? dictationSlot : null}
                           // Resize нужен и скрытым панелям, поэтому interactive — только про ввод.
                           interactive={state.lifecycle.status === 'running' && connected}
                           onNotice={message => store.notify(message)}

@@ -23,6 +23,7 @@ import { createSessionUserState } from './session-user-state.js';
 import { ProjectUpdates, type UpdatePlan } from './updates.js';
 import { restartServices, withRestarting } from './restart-services.js';
 import { terminalIdleMs } from './terminal-cleanup.js';
+import { transcribe } from './dictation.js';
 import { BACKEND_RESTART_EXIT_CODE, UP_SUPERVISED_ENV } from './up-contract.js';
 
 const previousBackend = Number(process.env.ACC_PREVIOUS_BACKEND_PID);
@@ -89,6 +90,7 @@ interface Browser {
   search?: { id: number; abort: AbortController };
   /** Текущий отчёт по расходу: отдельный слот, чтобы отчёт не рвал поиск. */
   usage?: { id: number; abort: AbortController };
+  transcription?: { id: number; abort: AbortController };
   updatePlan?: UpdatePlan;
 }
 const browsers = new Set<Browser>();
@@ -279,6 +281,9 @@ async function onMessage(browser: Browser, message: ClientMessage): Promise<void
     case 'cancelUsage':
       if (browser.usage?.id === message.id) browser.usage.abort.abort();
       return;
+    case 'cancelTranscription':
+      if (browser.transcription?.id === message.id) browser.transcription.abort.abort();
+      return;
     case 'presence':
       browser.visible = message.visible;
       browser.selection = message.selection
@@ -318,6 +323,18 @@ async function onMessage(browser: Browser, message: ClientMessage): Promise<void
       try {
         const call = message.call;
         if (backendRestarting) throw new Error('Backend перезапускается после обновления.');
+        if (call.op === 'transcribe') {
+          if (browser.transcription) throw new CallFailure('Предыдущая диктовка ещё обрабатывается.');
+          const abort = new AbortController();
+          browser.transcription = { id: message.id, abort };
+          try {
+            const text = await transcribe(call.pcmBase64, AbortSignal.any([browser.abort.signal, abort.signal]));
+            send(browser, { t: 'result', id: message.id, ok: true, data: text });
+          } finally {
+            browser.transcription = undefined;
+          }
+          return;
+        }
         if (call.op === 'checkUpdates') {
           browser.updatePlan = undefined;
           browser.updatePlan = await updates.check();
@@ -484,7 +501,10 @@ async function shutdown(exitCode = 0): Promise<void> {
   clearInterval(terminalSweep);
   if (server.listening) server.close();
   if (phone?.server.listening) phone.server.close();
-  for (const browser of browsers) browser.socket.close();
+  for (const browser of browsers) {
+    browser.transcription?.abort.abort();
+    browser.socket.close();
+  }
   await hub.stop();
   process.exit(exitCode);
 }

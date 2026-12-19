@@ -125,6 +125,7 @@ export type Call = HostCall
   | { op: 'checkUpdates' }
   | { op: 'applyUpdates' }
   | { op: 'restartServices' }
+  | { op: 'transcribe'; pcmBase64: string }
   | { op: 'searchHistory'; query: string; limit?: number }
   | { op: 'usageReport'; timeZone: string }
   | { op: 'pushConfig' }
@@ -316,6 +317,7 @@ export type HostCall =
 
 export type ClientMessage =
   | { t: 'cancelDirectoryPicker' }
+  | { t: 'cancelTranscription'; id: number }
   | { t: 'cancelSearch'; id: number }
   | { t: 'cancelUsage'; id: number }
   | { t: 'watch'; hostId: string; uri: string }
@@ -349,6 +351,9 @@ export type ServerMessage =
 export const ROOT_URI = 'ahp-root://';
 /** Терминальные каналы хоста: префикс общий, конкретный URI выбирает клиент при создании PTY. */
 export const TERMINAL_PREFIX = 'ahp-terminal:';
+/** Диктовка передаётся только в backend панели, моно PCM16 little-endian. */
+export const DICTATION_SAMPLE_RATE = 16_000;
+export const MAX_DICTATION_SECONDS = 180;
 export const AUTH_REQUIRED_CODE = -32007;
 /** Хост не реализует метод AHP: для конфигурации сессии это штатная деградация. */
 export const METHOD_NOT_FOUND_CODE = -32601;
@@ -422,6 +427,7 @@ export function parseClientMessage(raw: string): ClientMessage | undefined {
     case 'cancelDirectoryPicker':
       break;
     case 'cancelSearch':
+    case 'cancelTranscription':
     case 'cancelUsage':
       if (typeof message.id !== 'number' || !Number.isFinite(message.id)) return undefined;
       break;

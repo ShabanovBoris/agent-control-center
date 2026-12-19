@@ -32,6 +32,7 @@ import { SIDE_CHAT_FIRST_EDIT_UNAVAILABLE, type HostOverview, type ModelOverview
 import { visibleTurns } from '../shared/turns';
 import { PhaseBadge } from './App';
 import { copyText } from './clipboard';
+import { dictationInsertion } from './dictation';
 import { collectFileEdits, resolveTurnChangeset } from './file-edits';
 import { inputOutcome, isArchived, pathOf, phaseOf, plain } from './format';
 import { completedResponseText, layoutParts, type NonMarkdownPart } from './markdown-stream';
@@ -42,6 +43,7 @@ import type { SubagentNavigation } from './tool-results';
 import { ChatSourceMenu, ConfigPanel, FileEditDisplay, MarkdownMessage, MessageView, ReasoningBlock, ToolResultsDisplay } from './ui';
 import { attachmentLabel, MAX_ATTACHMENT_FILE_BYTES, readFileAttachment } from './ui/AttachmentUpload';
 import { EditMessageDialog } from './ui/EditMessageDialog';
+import { DictationButton } from './ui/DictationButton';
 import { modeFields } from './ui/ConfigPanel';
 import { applySlashItem, requestSlashItems, sendSlashDraft, slashCommand, slashItems } from './slash-commands';
 
@@ -62,6 +64,7 @@ export function SessionView(props: {
   host: HostOverview | undefined;
   summary: SessionSummary | undefined;
   backendConnected: boolean;
+  visible: boolean;
   onClose(): void;
   onShowSessions(): void;
   onOpenChat(chatUri: string): void;
@@ -242,6 +245,7 @@ export function SessionView(props: {
             models={agent?.models ?? []}
             defaultModelId={agent?.defaultModelId}
             disabled={!canWrite || chat.missing === true}
+            visible={props.visible}
             configPending={configPending}
             sessionUri={sessionUri}
             supportsSlash={!!host?.slashCompletions && !!session.state}
@@ -853,6 +857,7 @@ function Composer(props: {
   models: readonly ModelOverview[];
   defaultModelId: string | undefined;
   disabled: boolean;
+  visible: boolean;
   configPending: boolean;
   sessionUri: string;
   supportsSlash: boolean;
@@ -1027,6 +1032,15 @@ function Composer(props: {
           disabled={disabled}
           aria-label="Сообщение агенту"
         />
+        <DictationButton disabled={disabled || sendPending || !props.visible} onInsert={transcript => {
+          const input = textarea.current;
+          if (!input || input.disabled || input.readOnly) return;
+          const { value, selectionStart, selectionEnd } = input;
+          const insertion = dictationInsertion(value, selectionStart, selectionEnd, transcript);
+          input.setRangeText(insertion, selectionStart, selectionEnd, 'end');
+          updateText(input.value);
+          input.focus();
+        }} />
         {activeTurn ? (
           <button type="button" className="composer-action" disabled={disabled} onClick={() => void store.run({ op: 'cancelTurn', ...target, turnId: activeTurn.id })}>
             Остановить

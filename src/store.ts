@@ -196,10 +196,10 @@ class Store {
   }
 
   /**
-   * Отменяемые команды (поиск и отчёт по расходу) делят одну логику: обычный `call`
+   * Отменяемые команды делят одну логику: обычный `call`
    * сигнал не принимает, чтобы случайно не оборвать `sendMessage`.
    */
-  private abortable<T>(call: Call, signal: AbortSignal, cancel: 'cancelSearch' | 'cancelUsage'): Promise<T> {
+  private abortable<T>(call: Call, signal: AbortSignal, cancel: 'cancelSearch' | 'cancelUsage' | 'cancelTranscription'): Promise<T> {
     return new Promise<T>((resolve, reject) => {
       if (signal.aborted) {
         reject(new CallCancelled());
@@ -212,8 +212,7 @@ class Store {
       const id = this.nextId++;
       const onAbort = () => {
         this.pending.delete(id);
-        if (cancel === 'cancelSearch') this.send({ t: 'cancelSearch', id });
-        else this.send({ t: 'cancelUsage', id });
+        this.send({ t: cancel, id });
         reject(new CallCancelled());
       };
       signal.addEventListener('abort', onAbort, { once: true });
@@ -232,6 +231,10 @@ class Store {
 
   usageReport(timeZone: string, signal: AbortSignal): Promise<UsageReport> {
     return this.abortable({ op: 'usageReport', timeZone }, signal, 'cancelUsage');
+  }
+
+  transcribe(pcmBase64: string, signal: AbortSignal): Promise<string> {
+    return this.abortable({ op: 'transcribe', pcmBase64 }, signal, 'cancelTranscription');
   }
 
   cancelDirectoryPicker(): void {

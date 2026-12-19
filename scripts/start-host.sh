@@ -12,6 +12,10 @@ cd "$(dirname "$0")/.."
 unset NO_COLOR CLICOLOR CLICOLOR_FORCE FORCE_COLOR CI
 export TERM=xterm-256color
 export COLORTERM=truecolor
+# Без локали launchd передаёт bash режим C, в котором readline портит кириллицу.
+if [[ $OSTYPE == darwin* && -z "${LC_ALL:-}${LC_CTYPE:-}${LANG:-}" ]]; then
+  export LC_CTYPE=en_US.UTF-8
+fi
 
 CODE="${VSCODE_CLI:-/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code}"
 PORT="${AHP_PORT:-8089}"

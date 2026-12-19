@@ -32,5 +32,10 @@ export function terminalEnv(
 ): NodeJS.ProcessEnv {
   const result: NodeJS.ProcessEnv = { ...env };
   for (const name of TERMINAL_ENV_UNSET) delete result[name];
-  return { ...result, ...overrides, ...TERMINAL_ENV_SET };
+  const host: NodeJS.ProcessEnv = { ...result, ...overrides, ...TERMINAL_ENV_SET };
+  // В окружении launchd локаль часто отсутствует, и readline портит кириллицу в PTY.
+  if (process.platform === 'darwin' && !host.LC_ALL && !host.LC_CTYPE && !host.LANG) {
+    host.LC_CTYPE = 'en_US.UTF-8';
+  }
+  return host;
 }

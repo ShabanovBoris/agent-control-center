@@ -96,6 +96,21 @@ test('отмена поиска шлёт cancelSearch и режет ожидан
   assert.deepEqual(await next, { hits: ['ok'] });
 });
 
+test('отмена диктовки игнорирует запоздалый текст и не отменяет другую запись', async () => {
+  const controller = new AbortController();
+  const first = store.transcribe('AAAA', controller.signal);
+  const { id, call } = JSON.parse(socket.sent.at(-1)!);
+  assert.deepEqual(call, { op: 'transcribe', pcmBase64: 'AAAA' });
+  controller.abort();
+  await assert.rejects(first, { name: 'CallCancelled' });
+  assert.deepEqual(JSON.parse(socket.sent.at(-1)!), { t: 'cancelTranscription', id });
+  const second = store.transcribe('AQID', new AbortController().signal);
+  const next = JSON.parse(socket.sent.at(-1)!);
+  receive({ t: 'result', id, ok: true, data: 'старый' });
+  receive({ t: 'result', id: next.id, ok: true, data: 'новый' });
+  assert.equal(await second, 'новый');
+});
+
 test('ошибка поиска приходит как CallRejected с кодом хоста', async () => {
   const { CallRejected } = await import('./store.js');
   const running = store.search('deploy', new AbortController().signal);

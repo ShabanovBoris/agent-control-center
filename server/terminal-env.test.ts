@@ -52,6 +52,13 @@ test('terminalEnv чистит цветовраждебные переменны
   assert.equal(env.TERM, 'dumb');
 });
 
+test('локаль для кириллицы подставляется на Mac только при пустом окружении', () => {
+  assert.equal(terminalEnv({}).LC_CTYPE, process.platform === 'darwin' ? 'en_US.UTF-8' : undefined);
+  assert.equal(terminalEnv({ LANG: 'ru_RU.UTF-8' }).LC_CTYPE, undefined);
+  assert.equal(terminalEnv({ LC_ALL: 'C' }).LC_CTYPE, undefined);
+  assert.equal(terminalEnv({}, { LC_CTYPE: 'UTF-8' }).LC_CTYPE, 'UTF-8');
+});
+
 test('start-host.sh отдаёт хосту чистый env с терминалом панели', async () => {
   const root = await mkdtemp(join(tmpdir(), 'ahp-terminal-env-'));
   try {
@@ -67,6 +74,7 @@ test('start-host.sh отдаёт хосту чистый env с терминал
       env: {
         ...process.env,
         ...dirtyEnv,
+        LANG: undefined, LC_ALL: undefined, LC_CTYPE: undefined,
         // Скрипту нужны dirname/openssl: PATH берём реальный, цветовраждебные ключи — из dirtyEnv.
         PATH: process.env.PATH ?? '/usr/bin:/bin',
         VSCODE_CLI: stub,
@@ -80,6 +88,7 @@ test('start-host.sh отдаёт хосту чистый env с терминал
 
     assert.equal(env.get('TERM'), 'xterm-256color');
     assert.equal(env.get('COLORTERM'), 'truecolor');
+    assert.equal(env.get('LC_CTYPE'), terminalEnv({}).LC_CTYPE);
     for (const name of ['NO_COLOR', 'CLICOLOR', 'CLICOLOR_FORCE', 'FORCE_COLOR', 'CI']) {
       assert.equal(env.get(name), undefined, `${name} доезжает до хоста`);
     }

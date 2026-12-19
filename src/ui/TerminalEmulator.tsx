@@ -4,11 +4,13 @@
 // на размер xterm. Вывод PTY приходит кадром `terminalData` мимо React-состояния
 // и пишется прямо в терминал; React владеет лишь контейнером и статусом.
 import { useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { FitAddon } from '@xterm/addon-fit';
 import { Terminal } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
 import type { TerminalState } from '../../shared/protocol';
 import { store } from '../store';
+import { DictationButton } from './DictationButton';
 
 /** Прокрутка ограничена: 1.5 МБ вывода не должны превращаться в бесконечную память вкладки. */
 const SCROLLBACK_LINES = 5000;
@@ -26,10 +28,11 @@ interface TerminalEmulatorProps {
   active: boolean;
   /** Нет связи или PTY завершён: ввод не отправляется. */
   interactive: boolean;
+  dictationSlot: HTMLDivElement | null;
   onNotice(message: string): void;
 }
 
-export default function TerminalEmulator({ hostId, uri, state, epoch, active, interactive, onNotice }: TerminalEmulatorProps) {
+export default function TerminalEmulator({ hostId, uri, state, epoch, active, interactive, dictationSlot, onNotice }: TerminalEmulatorProps) {
   const container = useRef<HTMLDivElement>(null);
   const terminal = useRef<Terminal | undefined>(undefined);
   const interactiveRef = useRef(interactive);
@@ -124,7 +127,18 @@ export default function TerminalEmulator({ hostId, uri, state, epoch, active, in
     return store.subscribeChannelData(hostId, uri, data => term.write(data));
   }, [hostId, uri]);
 
-  return <div className="terminal-screen" ref={container} />;
+  return (
+    <>
+      <div className="terminal-screen" ref={container} />
+      {active && interactive && dictationSlot && createPortal(
+        <DictationButton key={epoch} terminal onInsert={text => {
+          terminal.current?.paste(text);
+          terminal.current?.focus();
+        }} />,
+        dictationSlot,
+      )}
+    </>
+  );
 }
 
 /** Поток байтов из частей: так же, как его склеивает SDK при отдаче снимка. */
