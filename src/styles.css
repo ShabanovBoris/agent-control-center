@@ -1306,13 +1306,82 @@ a { color: var(--accent); }
 .composer-select:has(select:disabled) { opacity: 0.72; }
 .composer-select > select:disabled { cursor: default; }
 .composer-select[data-icon="model"] { color: var(--text); }
-.composer-select:is([data-icon="plan"], [data-icon="autopilot"]) {
+.composer-modes { display: flex; align-items: center; gap: 2px; }
+.composer-modes::after { content: ''; width: 1px; height: 16px; background: var(--control-line); margin-inline: 5px 2px; }
+.mode-trigger { width: 32px; height: 32px; }
+.mode-trigger[aria-disabled="true"] { opacity: 0.55; cursor: progress; }
+.mode-trigger:is([data-icon="plan"], [data-icon="autopilot"], [data-icon="edit"], [data-icon="review"]) {
   color: var(--accent);
   background: var(--selected);
-  flex-shrink: 0;
 }
-.composer-select[data-icon="review"] { background: var(--soft); color: var(--text); flex-shrink: 0; }
-.composer-select[data-icon="unlock"] { flex-shrink: 0; color: var(--input); background: var(--input-bg); }
+.mode-trigger[data-icon="unlock"], .mode-trigger[data-icon="unlock"]:hover:not(:disabled) {
+  color: var(--input);
+  background: var(--input-bg);
+}
+.mode-trigger:has(+ .mode-picker[open]) { anchor-name: --mode-trigger; }
+.dialog.mode-picker {
+  width: min(364px, 100% - 20px);
+  max-width: none;
+  max-height: min(480px, var(--view-height) - 24px);
+  padding: 0;
+  overflow: hidden;
+  font-size: 14px;
+  font-weight: 400;
+}
+.mode-picker[open] { display: flex; flex-direction: column; }
+.mode-picker header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px 6px 18px;
+  border-bottom: 1px solid var(--line);
+}
+.mode-options { padding: 6px; overflow-y: auto; overscroll-behavior: contain; }
+.mode-options > p { padding: 6px 12px; }
+.mode-options button {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr) 18px;
+  align-items: start;
+  gap: 10px;
+  width: 100%;
+  min-height: 44px;
+  padding: 11px;
+  border-color: transparent;
+  border-radius: 12px;
+  text-align: left;
+}
+.mode-options button > svg { margin-top: 1px; color: var(--muted); }
+.mode-options small { display: block; margin-top: 3px; color: var(--muted); font-size: 13px; font-weight: 400; }
+.mode-options button[aria-pressed="true"] { background: var(--selected); }
+.mode-options button[aria-pressed="true"] > svg { color: var(--accent); }
+.mode-options button[data-icon="unlock"] > svg:first-child, .mode-options button[data-icon="unlock"] strong { color: var(--input); }
+.mode-options button[data-icon="unlock"][aria-pressed="true"] { background: var(--input-bg); }
+@media (min-width: 761px) and (pointer: fine) {
+  @supports (position-area: top span-right) {
+    .dialog.mode-picker {
+      position-anchor: --mode-trigger;
+      position-area: top span-right;
+      place-self: end start;
+      inset: auto;
+      margin: 0 0 10px;
+      max-height: min(480px, 100% - 24px);
+    }
+    .mode-picker::backdrop { background: rgb(11 15 26 / 12%); }
+  }
+}
+@media (hover: none) {
+  .mode-options button[aria-pressed="false"]:hover:not(:disabled) { background: transparent; }
+}
+@media (max-width: 760px), (pointer: coarse) {
+  .dialog.mode-picker {
+    inset: auto 0 calc(100dvh - var(--view-height) + env(safe-area-inset-bottom));
+    max-height: min(480px, var(--view-height) - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 16px);
+    width: min(420px, 100% - 16px);
+    margin: 0 auto 8px;
+  }
+  .mode-options button { padding: 13px 11px; }
+}
 @container composer (max-width: 670px) {
   .composer-input { grid-template-areas: "attach draft mic send" "controls controls controls controls"; gap: 2px; }
   .composer-input > button { align-self: end; }
@@ -1322,23 +1391,10 @@ a { color: var(--accent); }
 }
 @container composer (max-width: 500px) {
   .composer-select { padding-inline: 4px; gap: 3px; }
-  .composer-select:is([data-icon="model"], [data-icon="effort"]) > svg:first-child { display: none; }
-  .composer-select[data-icon="shield"]:has(option[value="default"]:checked) > span { display: none; }
-  .composer-select:is([data-icon="plan"], [data-icon="unlock"], [data-icon="autopilot"], [data-icon="review"]) > svg:last-of-type { display: none; }
+  .composer-select > svg:first-child { display: none; }
 }
 @container composer (max-width: 430px) {
   .composer-select[data-icon="effort"] { max-width: 28%; }
-  .composer-select:is([data-icon="plan"], [data-icon="autopilot"], [data-icon="review"]) > svg,
-  .composer-controls:has([data-icon="unlock"], [data-icon="review"]) [data-icon="chat"]:has(option[value="interactive"]:checked) > span { display: none; }
-}
-@container composer (max-width: 375px) {
-  .composer-select[data-icon="model"] { min-width: 18%; }
-  .composer-controls:has([data-icon="autopilot"]) :is([data-icon="effort"], [data-icon="unlock"]) > svg { display: none; }
-}
-@container composer (max-width: 340px) {
-  .composer-select[data-icon="chat"]:has(option[value="interactive"]:checked) > span,
-  .composer-select[data-icon="unlock"] > svg,
-  .composer-controls:has([data-icon="unlock"], [data-icon="review"]) :is([data-icon="effort"], [data-icon="model"]) > svg { display: none; }
 }
 
 .dictation-slot { display: contents; }
