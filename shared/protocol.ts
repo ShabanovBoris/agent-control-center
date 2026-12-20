@@ -117,9 +117,20 @@ export interface SessionUserState {
 export type ChannelState = RootState | SessionState | ChatState | ChangesetState | TerminalState;
 
 export interface UpdateCheck {
-  changes: { name: string; current: string | null; available: string }[];
+  changes: { name: string; hostId?: string; current: string | null; available: string }[];
   restartBlocked?: string;
 }
+
+export interface UpdateProgress {
+  /** Число завершённых операций в текущем запросе проверки или установки. */
+  completed: number;
+  total: number;
+  status: string;
+  /** Только хосты, на которых после перезапуска уже проверены все версии. */
+  verifiedHosts?: string[];
+}
+
+export type UpdateResult = { restartBackend: false } | { restartBackend: true; ahpVersion: string };
 
 export type Call = HostCall
   | { op: 'checkUpdates' }
@@ -346,6 +357,7 @@ export type ServerMessage =
   | { t: 'sessionRemoved'; hostId: string; sessionUri: string; chatUris: string[] }
   | { t: 'sessionUserState'; state: SessionUserState }
   | { t: 'transcriptionProgress'; id: number; status: string }
+  | { t: 'updateProgress'; id: number; progress: UpdateProgress }
   | { t: 'result'; id: number; ok: true; data?: unknown }
   | { t: 'result'; id: number; ok: false; error: CallError };
 
@@ -477,6 +489,16 @@ export function parseServerMessage(raw: string): ServerMessage | undefined {
     case 'transcriptionProgress':
       if (typeof message.id !== 'number' || !Number.isFinite(message.id) || typeof message.status !== 'string') return undefined;
       break;
+    case 'updateProgress': {
+      const { id, progress } = message;
+      if (typeof id !== 'number' || !Number.isFinite(id) || !isRecord(progress)) return undefined;
+      const { completed, total, status, verifiedHosts } = progress;
+      if (typeof total !== 'number' || !Number.isSafeInteger(total) || total < 1
+        || typeof completed !== 'number' || !Number.isSafeInteger(completed) || completed < 0 || completed >= total
+        || typeof status !== 'string' || !status.trim()
+        || (verifiedHosts !== undefined && (!Array.isArray(verifiedHosts) || !verifiedHosts.every(id => typeof id === 'string')))) return undefined;
+      break;
+    }
     case 'result': {
       const { id, ok, error } = message;
       if (typeof id !== 'number' || !Number.isFinite(id)) return undefined;

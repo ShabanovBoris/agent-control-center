@@ -178,8 +178,30 @@ a { color: var(--accent); }
 .brand-heading { gap: 9px; }
 .brand-heading h1 { font-size: 15px; }
 .brand-actions { margin-left: auto; }
-.update-changes { padding-inline-start: 20px; margin-block: 0 12px; }
-.update-changes li + li { margin-top: 6px; }
+.updates-dialog[open] { display: flex; flex-direction: column; max-width: none; }
+.update-progress { display: grid; gap: 7px; }
+.update-status { display: flex; align-items: flex-start; gap: 8px; white-space: pre-line; font-weight: 500; }
+.update-status svg { margin-top: 2px; }
+.update-status svg, .updates-trigger[aria-busy="true"] { color: var(--accent); }
+@media (prefers-reduced-motion: no-preference) {
+  .update-status svg, .updates-trigger[aria-busy="true"] svg { animation: update-spin 1.4s linear infinite; }
+  @keyframes update-spin { to { transform: rotate(360deg); } }
+}
+.update-progress progress { display: block; width: 100%; height: 10px; accent-color: var(--accent); }
+.update-meta { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px; font-size: 13px; font-variant-numeric: tabular-nums; }
+.update-success { color: var(--running); font-weight: 600; }
+.update-plan { margin-top: 16px; font-size: 13px; font-weight: 600; }
+.update-changes { list-style: none; padding: 0; margin: 0; overflow-y: auto; min-height: 48px; }
+.update-success + .update-changes { margin-top: 14px; }
+.update-changes li { display: flex; align-items: baseline; flex-wrap: wrap; justify-content: space-between; gap: 2px 8px; padding-block: 8px; }
+.update-changes li + li { border-top: 1px solid var(--line); }
+.update-changes .muted { display: inline-grid; grid-template-columns: auto 15px; align-items: center; gap: 4px; font-variant-numeric: tabular-nums; font-size: 13px; }
+.update-changes strong { color: var(--text); font-weight: 600; }
+.update-verified { display: inline-flex; color: var(--running); }
+@media (max-width: 410px) {
+  .update-changes { font-size: 13px; }
+  .updates-dialog .dialog-actions > button { width: 100%; }
+}
 
 .sidebar-actions, .sidebar-tools { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
 .sidebar-actions > button, .sidebar-tools > button, .welcome button {

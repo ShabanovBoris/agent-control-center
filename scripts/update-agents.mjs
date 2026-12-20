@@ -16,6 +16,7 @@ const ahpPackage = '@microsoft/agent-host-protocol';
 
 /** @typedef {keyof typeof agentPackages | 'ahp'} UpdateComponent */
 /** @typedef {Partial<Record<UpdateComponent, string>>} UpdateVersions */
+/** @typedef {(stage: 'download' | 'verify' | 'test' | 'install') => void} InstallProgress */
 
 /** @param {string[]} args @param {string} [cwd] */
 async function npm(args, cwd = projectRoot) {
@@ -70,8 +71,8 @@ async function verifyCodex(executable, stage, version) {
   }
 }
 
-/** @param {keyof typeof agentPackages} agent @param {string} version */
-async function updateSdk(agent, version) {
+/** @param {keyof typeof agentPackages} agent @param {string} version @param {InstallProgress} [report] */
+async function updateSdk(agent, version, report) {
   const name = agentPackages[agent];
   const release = resolve(managedCache, agent, version);
   const destination = resolve(release, platform);
@@ -87,7 +88,9 @@ async function updateSdk(agent, version) {
   await mkdir(release, { recursive: true });
   const stage = await mkdtemp(resolve(release, '.pending-'));
   try {
+    report?.('download');
     await npm(['install', '--prefix', stage, '--include=optional', '--no-save', '--no-package-lock', `${name}@${version}`]);
+    report?.('verify');
     if (agent === 'codex') {
       await verifyCodex(resolve(stage, entry), stage, version);
     } else {
@@ -109,8 +112,8 @@ async function updateSdk(agent, version) {
   }
 }
 
-/** @param {string} version */
-async function updateAhpClient(version) {
+/** @param {string} version @param {InstallProgress} [report] */
+async function updateAhpClient(version, report) {
   const manifestPath = resolve(projectRoot, 'package.json');
   const lockfilePath = resolve(projectRoot, 'package-lock.json');
   const [manifest, lockfile] = await Promise.all([readFile(manifestPath, 'utf8'), readFile(lockfilePath, 'utf8')]);
@@ -131,14 +134,18 @@ async function updateAhpClient(version) {
       ...['tsconfig.base.json', 'tsconfig.server.json'].map(file => copyFile(resolve(projectRoot, file), resolve(stage, file))),
       ...['server', 'shared', 'scripts', 'src'].map(dir => cp(resolve(projectRoot, dir), resolve(stage, dir), { recursive: true })),
     ]);
+    report?.('download');
     await npm(install, stage);
+    report?.('verify');
     await run(resolve(stage, 'node_modules/.bin/tsc'), ['-p', 'tsconfig.server.json'], { cwd: stage, timeout: 60000 });
+    report?.('test');
     await run(process.execPath, ['--import', 'tsx', '--test',
       'server/host-actions.test.ts', 'server/hub.test.ts', 'server/mirror.test.ts', 'server/protocol.test.ts',
     ], { cwd: stage, timeout: 60000 });
     if (await readFile(manifestPath, 'utf8') !== manifest || await readFile(lockfilePath, 'utf8') !== lockfile) {
       throw new Error('список зависимостей изменился во время проверки, повторите обновление');
     }
+    report?.('install');
     await npm([...install, '--offline']);
     console.log(`[ahp] клиент ${current} → ${version}`);
   } finally {
@@ -146,13 +153,13 @@ async function updateAhpClient(version) {
   }
 }
 
-/** @param {UpdateComponent} component @param {string} version */
-export async function installVersion(component, version) {
+/** @param {UpdateComponent} component @param {string} version @param {InstallProgress} [report] */
+export async function installVersion(component, version, report) {
   if (!stableVersion.test(version)) throw new Error('Ожидалась версия стабильного выпуска');
   if (component === 'ahp') {
-    await updateAhpClient(version);
+    await updateAhpClient(version, report);
   } else {
-    await updateSdk(component, version);
+    await updateSdk(component, version, report);
   }
 }
 

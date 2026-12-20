@@ -9,6 +9,7 @@ import {
   type SearchHistoryResult,
   type ServerMessage,
   type SessionUserState,
+  type UpdateProgress,
   type UsageReport,
 } from '../shared/protocol';
 import { channelKey, reduceChannel } from '../shared/reduce';
@@ -88,6 +89,7 @@ class Store {
     reject(error: Error): void;
     cleanup(): void;
     progress?(status: string): void;
+    updateProgress?(progress: UpdateProgress): void;
   }>();
   private socket: WebSocket | undefined;
   private nextId = 1;
@@ -188,14 +190,14 @@ class Store {
     };
   }
 
-  call<T = void>(call: Call): Promise<T> {
+  call<T = void>(call: Call, updateProgress?: (progress: UpdateProgress) => void): Promise<T> {
     return new Promise<T>((resolve, reject) => {
       if (this.socket?.readyState !== WebSocket.OPEN) {
         reject(new Error('Нет связи с backend'));
         return;
       }
       const id = this.nextId++;
-      this.pending.set(id, { resolve: resolve as (data: unknown) => void, reject, cleanup: () => {} });
+      this.pending.set(id, { resolve: resolve as (data: unknown) => void, reject, updateProgress, cleanup: () => {} });
       this.send({ t: 'call', id, call });
     });
   }
@@ -402,6 +404,9 @@ class Store {
         return;
       case 'transcriptionProgress':
         this.pending.get(message.id)?.progress?.(message.status);
+        return;
+      case 'updateProgress':
+        this.pending.get(message.id)?.updateProgress?.(message.progress);
         return;
       case 'result': {
         const pending = this.pending.get(message.id);

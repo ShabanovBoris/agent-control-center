@@ -7,7 +7,6 @@ import type {
   SessionConfigCompletionsResult,
   SessionConfigSchema,
   SessionOverview,
-  UpdateCheck,
 } from '../shared/protocol';
 import { channelKey } from '../shared/reduce';
 import { HOST_STATUS_LABEL, PHASE_LABEL, ellipsize, isArchived, pathOf, phaseOf, selectionFromHash, selectionToHash, timeAgo, type Phase, type Selection } from './format';
@@ -20,6 +19,7 @@ import { describeError, store, useAppState, usePresence } from './store';
 import { panelVisibility } from './panel-presence';
 import { pinnedKeys, sortSessions, unreadCounts } from './session-list';
 import { NotificationsButton } from './ui/NotificationsButton';
+import { UpdatesButton } from './ui/UpdatesButton';
 import { DirectoryTree } from './ui/DirectoryTree';
 import { Icon } from './ui/Icon';
 import { directoryHistory, rememberDirectory } from './recent-directories';
@@ -305,71 +305,6 @@ export function App() {
         ))}
       </div>
     </div>
-  );
-}
-
-type UpdateDialogState =
-  | { phase: 'checking' | 'applying' | 'done' | 'restartingBackend' | 'reconnecting' }
-  | { phase: 'checked'; preview: UpdateCheck }
-  | { phase: 'failed'; message: string };
-
-function UpdatesButton({ connected }: { connected: boolean }) {
-  const dialog = useRef<HTMLDialogElement>(null);
-  const heading = useId();
-  const [state, setState] = useState<UpdateDialogState>({ phase: 'checking' });
-  const applying = state.phase === 'applying';
-  const preview = state.phase === 'checked' ? state.preview : undefined;
-  useEffect(() => {
-    if (state.phase === 'restartingBackend' && !connected) setState({ phase: 'reconnecting' });
-    if (state.phase === 'reconnecting' && connected) setState({ phase: 'done' });
-  }, [state.phase, connected]);
-
-  const check = async () => {
-    setState({ phase: 'checking' });
-    try { setState({ phase: 'checked', preview: await store.call<UpdateCheck>({ op: 'checkUpdates' }) }); }
-    catch (error) { setState({ phase: 'failed', message: describeError(error) }); }
-  };
-
-  const apply = async () => {
-    setState({ phase: 'applying' });
-    try {
-      const { restartBackend } = await store.call<{ restartBackend: boolean }>({ op: 'applyUpdates' });
-      setState({ phase: restartBackend ? 'restartingBackend' : 'done' });
-    } catch (error) { setState({ phase: 'failed', message: describeError(error) }); }
-  };
-
-  return (
-    <>
-      <button className="icon-button" type="button" aria-label="Обновления" aria-haspopup="dialog" title="Проверить обновления" disabled={!connected} onClick={() => {
-        dialog.current?.showModal();
-        void check();
-      }}><Icon name="refresh" /></button>
-      <dialog ref={dialog} className="dialog" aria-labelledby={heading} onCancel={event => { if (applying) event.preventDefault(); }}>
-        <h3 id={heading}>Обновления</h3>
-        {state.phase === 'checking' && <p role="status">Проверяем версии…</p>}
-        {state.phase === 'applying' && <p role="status">Устанавливаем обновления и перезапускаем службы…</p>}
-        {state.phase === 'done' && <p role="status">Обновление завершено.</p>}
-        {(state.phase === 'restartingBackend' || state.phase === 'reconnecting') && <p role="status">Клиент AHP обновлён. Backend перезапускается.</p>}
-        {state.phase === 'failed' && <p className="error-text" role="alert">{state.message}</p>}
-        {preview && (preview.changes.length > 0 ? (
-          <ul className="update-changes">
-            {preview.changes.map(change => (
-              <li key={change.name}>{change.name} <span className="muted">{change.current ?? 'без SDK'} → {change.available}</span></li>
-            ))}
-          </ul>
-        ) : <p role="status">Всё актуально.</p>)}
-        {preview?.restartBlocked && <p className="error-text" role="status">{preview.restartBlocked}</p>}
-        <div className="dialog-actions">
-          {!!preview?.changes.length && !preview.restartBlocked && (
-            <button type="button" className="primary" disabled={!connected} onClick={() => void apply()}>Обновить и перезапустить</button>
-          )}
-          {(state.phase === 'failed' || preview?.restartBlocked) && (
-            <button type="button" disabled={!connected} onClick={() => void check()}>Проверить снова</button>
-          )}
-          <button type="button" disabled={applying} onClick={() => dialog.current?.close()}>Закрыть</button>
-        </div>
-      </dialog>
-    </>
   );
 }
 

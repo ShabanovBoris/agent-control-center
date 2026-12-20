@@ -6,7 +6,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { MultiHostClient } from '@microsoft/agent-host-protocol/hosts';
 import { WebSocketServer, type WebSocket } from 'ws';
-import { parseClientMessage, type Call, type ClientMessage, type ServerMessage } from '../shared/protocol.js';
+import { parseClientMessage, type Call, type ClientMessage, type ServerMessage, type UpdateProgress } from '../shared/protocol.js';
 import { channelKey } from '../shared/reduce.js';
 import { installedAhpVersion } from '../scripts/update-agents.mjs';
 import { FileClientIdStore, loadConfig, toHostConfig } from './config.js';
@@ -339,19 +339,19 @@ async function onMessage(browser: Browser, message: ClientMessage): Promise<void
           }
           return;
         }
-        if (call.op === 'checkUpdates') {
-          browser.updatePlan = undefined;
-          browser.updatePlan = await updates.check();
-          send(browser, { t: 'result', id: message.id, ok: true, data: browser.updatePlan.preview });
-          return;
-        }
-        if (call.op === 'applyUpdates') {
+        if (call.op === 'checkUpdates' || call.op === 'applyUpdates') {
+          const report = (progress: UpdateProgress) => send(browser, { t: 'updateProgress', id: message.id, progress });
           const plan = browser.updatePlan;
           browser.updatePlan = undefined;
+          if (call.op === 'checkUpdates') {
+            browser.updatePlan = await updates.check(report);
+            send(browser, { t: 'result', id: message.id, ok: true, data: browser.updatePlan.preview });
+            return;
+          }
           if (!plan) throw new Error('Сначала проверьте доступные обновления.');
-          const restartBackend = await updates.apply(plan);
-          if (restartBackend) await startReplacementBackend();
-          send(browser, { t: 'result', id: message.id, ok: true, data: { restartBackend } }, restartBackend ? () => void shutdown(backendExitCode) : undefined);
+          const result = await updates.apply(plan, report);
+          if (result.restartBackend) await startReplacementBackend();
+          send(browser, { t: 'result', id: message.id, ok: true, data: result }, result.restartBackend ? () => void shutdown(backendExitCode) : undefined);
           return;
         }
         if (call.op === 'restartServices') {

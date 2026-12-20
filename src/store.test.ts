@@ -96,6 +96,28 @@ test('отмена поиска шлёт cancelSearch и режет ожидан
   assert.deepEqual(await next, { hits: ['ok'] });
 });
 
+test('прогресс обновления относится к своему запросу и не приходит после результата', async () => {
+  const statuses: string[] = [];
+  const check = store.call({ op: 'checkUpdates' }, step => statuses.push(step.status));
+  const { id } = JSON.parse(socket.sent.at(-1)!);
+  const progress = { completed: 1, total: 3, status: 'Проверяем версии…' };
+  receive({ t: 'updateProgress', id, progress });
+  receive({ t: 'result', id, ok: true, data: { changes: [] } });
+  await check;
+  const apply = store.call({ op: 'applyUpdates' }, step => statuses.push(step.status));
+  const next = JSON.parse(socket.sent.at(-1)!);
+  receive({ t: 'updateProgress', id, progress });
+  receive({ t: 'transcriptionProgress', id: next.id, status: 'Диктовка' });
+  for (const invalid of [{ total: 0 }, { completed: -1 }, { completed: 3 }, { completed: 1.5 }, { status: 42 }, { verifiedHosts: [42] }]) {
+    socket.onmessage!({ data: JSON.stringify({ t: 'updateProgress', id: next.id, progress: { ...progress, ...invalid } }) });
+  }
+  receive({ t: 'updateProgress', id: next.id, progress: { ...progress, status: 'Перезапускаем хост…' } });
+  receive({ t: 'result', id: next.id, ok: false, error: { message: 'Хост не подключился' } });
+  await assert.rejects(apply, /Хост не подключился/);
+  receive({ t: 'updateProgress', id: next.id, progress });
+  assert.deepEqual(statuses, ['Проверяем версии…', 'Перезапускаем хост…']);
+});
+
 test('отмена диктовки игнорирует запоздалый текст и не отменяет другую запись', async () => {
   const controller = new AbortController();
   const updates: string[] = [];
