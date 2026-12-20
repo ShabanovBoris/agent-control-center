@@ -1,4 +1,19 @@
 import type { ChatConfigState, SessionConfigState } from '@microsoft/agent-host-protocol';
+import { ComposerSelect } from './ComposerSelect';
+import type { IconName } from './Icon';
+
+const COMPACT_MODES = new Map([
+  ['interactive', 'Совместно'],
+  ['plan', 'План'],
+  ['default', 'Стандарт'],
+]);
+
+function modeIcon(key: string, value: string | undefined): IconName {
+  if (value === 'full-access' || value === 'bypassPermissions') return 'unlock';
+  if (key === 'codex.permissionsPreset') return value === 'auto-review' ? 'review' : 'shield';
+  if (value === 'autopilot') return 'autopilot';
+  return value === 'plan' ? 'plan' : 'chat';
+}
 
 const FIELDS: readonly { key: string; label: string; options: Readonly<Record<string, string>> }[] = [
   { key: 'mode', label: 'Режим', options: { interactive: 'Совместная работа', plan: 'Планирование', autopilot: 'Автопилот' } },
@@ -46,18 +61,23 @@ export function modeFields({ sessionConfig, chatConfig, isDefaultChat, supportsC
 }
 
 export function ConfigPanel({ disabled, pending, onChange, fields }: Pick<ConfigPanelProps, 'disabled' | 'pending' | 'onChange'> & { fields: ReturnType<typeof modeFields> }) {
-  return fields.map(({ key, label, options, scope, mutable, current, value, description }) => (
-      <label className="session-mode" key={key}>
-        {label}
-        <select
-          value={current?.value ?? ''}
-          title={current?.description ?? description}
-          disabled={disabled || pending || !mutable}
-          onChange={event => onChange(scope, key, event.currentTarget.value)}
-        >
-          {!current && <option value="" disabled>{typeof value === 'string' ? value : 'Не указан'}</option>}
-          {options.map(option => <option key={option.value} value={option.value} title={option.description}>{option.label}</option>)}
-        </select>
-      </label>
-  ));
+  return fields.map(({ key, label, options, scope, mutable, current, value, description }) => {
+    const name = current?.label ?? (typeof value === 'string' ? value : 'Не указан');
+    return (
+      <ComposerSelect
+        key={key}
+        label={label}
+        icon={modeIcon(key, current?.value)}
+        caption={name}
+        shortCaption={current && COMPACT_MODES.get(current.value)}
+        value={current?.value ?? ''}
+        description={current?.description ?? description}
+        disabled={disabled || pending || !mutable}
+        onChange={next => onChange(scope, key, next)}
+      >
+        {!current && <option value="" disabled>{name}</option>}
+        {options.map(option => <option key={option.value} value={option.value} title={option.description}>{option.label}</option>)}
+      </ComposerSelect>
+    );
+  });
 }

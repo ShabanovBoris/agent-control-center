@@ -15,6 +15,20 @@ test('создаёт сессию и отправляет сообщение', a
   await expectCompletedTurn(app);
 });
 
+test('поиск из терминала открывает выбранную сессию, клавиша Enter на закрытии сохраняет экран', async ({ app }) => {
+  const title = await createSession(app);
+  await app.getByRole('button', { name: 'Терминал', exact: true }).click();
+  const search = app.getByRole('button', { name: /^Поиск/ });
+  await search.click();
+  await app.getByRole('button', { name: 'Закрыть поиск' }).press('Enter');
+  await expect(app.getByRole('dialog')).toHaveCount(0);
+  await expect(app.getByRole('heading', { name: 'Терминал', exact: true })).toBeVisible();
+  await search.click();
+  await app.getByRole('option').filter({ hasText: title }).first().click();
+  await expect(app.locator('.session-head h2')).toHaveText(title);
+  await expect(app.getByRole('textbox', { name: 'Сообщение агенту' })).toBeVisible();
+});
+
 test('переименование агентной сессии: невыбранная строка, F5, другой браузер и открытый чат', async ({ app, browser }) => {
   const first = await createSession(app);
   const second = await createSession(app);

@@ -1,3 +1,5 @@
+import { Icon } from './Icon';
+
 // Общий список открытых терминалов страницы `#terminal`.
 //
 // Строка — это сессия PTY, а не папка: в одной папке можно держать несколько
@@ -52,14 +54,14 @@ export function TerminalList({ items, activeKey, onSelect, onClose, onRename, cl
             title="Переименовать"
             disabled={closeInFlight.has(item.key)}
             onClick={() => onRename(item.hostId, item.uri)}
-          >✎</button>
+          ><Icon name="edit" size={16} /></button>
           <button
             type="button"
             className="terminal-row-close"
             aria-label={`Закрыть терминал «${item.title}»`}
             disabled={closeInFlight.has(item.key)}
             onClick={() => onClose(item.hostId, item.uri)}
-          >×</button>
+          ><Icon name="close" /></button>
         </li>
       ))}
     </ul>

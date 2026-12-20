@@ -7,6 +7,7 @@ import { readTokenBudget, saveTokenBudget, usageBudgetLatch } from './usage-budg
 import { formatTokens, formatUsageTotal } from './usage-format';
 import { UsageReportDialog } from './UsageReportDialog';
 import { UsageTables } from './UsageTables';
+import { Icon } from './ui/Icon';
 
 const number = new Intl.NumberFormat('ru-RU');
 const percent = new Intl.NumberFormat('ru-RU', { style: 'percent', maximumFractionDigits: 1 });
@@ -126,8 +127,9 @@ export function SessionUsage({ hostId, sessionUri, sessionTitle, chats, currentC
     <footer className="session-usage" aria-label="Расход токенов">
       <details className="usage-disclosure">
         <summary>
+          <Icon name="down" size={15} />
           <span className="session-usage-line">
-            <span>Токены за сессию: <strong>{formatUsageTotal(usage.total, usage.partial)}</strong></span>
+            <span>Токены<span className="usage-scope"> за сессию</span>: <strong>{formatUsageTotal(usage.total, usage.partial)}</strong></span>
             <span className="context-usage" title={context ? 'По последнему запросу модели в этом чате' : 'Хост не передал данные о заполненности контекста'}>
               Контекст:{' '}
               {context ? (

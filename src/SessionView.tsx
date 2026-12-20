@@ -44,6 +44,8 @@ import { ChatSourceMenu, ConfigPanel, FileEditDisplay, MarkdownMessage, MessageV
 import { attachmentLabel, MAX_ATTACHMENT_FILE_BYTES, readFileAttachment } from './ui/AttachmentUpload';
 import { EditMessageDialog } from './ui/EditMessageDialog';
 import { DictationButton } from './ui/DictationButton';
+import { ComposerSelect } from './ui/ComposerSelect';
+import { Icon } from './ui/Icon';
 import { modeFields } from './ui/ConfigPanel';
 import { applySlashItem, requestSlashItems, sendSlashDraft, slashCommand, slashItems } from './slash-commands';
 
@@ -173,8 +175,16 @@ export function SessionView(props: {
     <section className="session">
       <header className="session-head">
         <div className="session-head-main">
-          <button className="mobile-back icon-button" aria-label="К списку сессий" aria-controls="sidebar" title="Сессии" onClick={props.onShowSessions}>‹</button>
-          <h2 title={title}>{title}</h2>
+          <button className="mobile-back icon-button" aria-label="К списку сессий" aria-controls="sidebar" title="Сессии" onClick={props.onShowSessions}>
+            <Icon name="back" size={22} />
+          </button>
+          <div className="session-heading">
+            <h2 title={title}>{title}</h2>
+            <div className="session-sub">
+              {status !== undefined && <PhaseBadge phase={phaseOf(status)} />}
+              <span className="muted session-subtitle" title={subtitle}>{subtitle}</span>
+            </div>
+          </div>
           {multipleChats?.sideChat && (
             <ChatSourceMenu
               key={chatUri}
@@ -183,22 +193,26 @@ export function SessionView(props: {
               disabled={!canWrite || !session.state || !chat.state}
             />
           )}
-          <button className="icon-button session-actions-trigger" popoverTarget={actionsId} aria-label="Действия сессии" title="Действия сессии">⋯</button>
+          <button className="icon-button session-actions-trigger" popoverTarget={actionsId} aria-label="Действия сессии" title="Действия сессии">
+            <Icon name="more" size={20} />
+          </button>
           <div id={actionsId} ref={actions} className="session-actions" popover="auto" aria-label="Действия сессии" role="group">
+            <div className="session-info">
+              <strong>{title}</strong>
+              <p className="muted">{subtitle}</p>
+            </div>
             <button disabled={!commandsAvailable || refreshPending} onClick={() => { actions.current?.hidePopover(); void refresh(); }}>
+              <Icon name="refresh" size={16} />
               {refreshPending ? 'Обновление…' : 'Обновить сессию'}
             </button>
             <button disabled={!commandsAvailable || !session.state} onClick={() => {
               actions.current?.hidePopover();
               void store.run({ op: 'archiveSession', hostId, sessionUri, archived: !sessionArchived });
             }}>
+              <Icon name={sessionArchived ? 'restore' : 'archive'} size={16} />
               {sessionArchived ? 'Восстановить' : 'В архив'}
             </button>
           </div>
-        </div>
-        <div className="session-sub">
-          {status !== undefined && <PhaseBadge phase={phaseOf(status)} />}
-          <span className="muted session-subtitle" title={subtitle}>{subtitle}</span>
         </div>
       </header>
 
@@ -411,6 +425,17 @@ function Transcript({ chat, target, sessionUri, workingDirectory, commandsAvaila
     if (element && stick.current) element.scrollTop = element.scrollHeight;
   }, [chat]);
 
+  // Клавиатура, многострочный черновик и статистика меняют высоту ленты без нового сообщения.
+  useLayoutEffect(() => {
+    const element = scroller.current;
+    if (!element) return;
+    const observer = new ResizeObserver(() => {
+      if (stick.current) element.scrollTop = element.scrollHeight;
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+
   return (
     <div
       className="transcript"
@@ -442,7 +467,13 @@ function Transcript({ chat, target, sessionUri, workingDirectory, commandsAvaila
           {loadingHistory ? 'Загрузка…' : 'Ранние сообщения'}
         </button>
       )}
-      {turns.length === 0 && !sourceLabel && <p className="muted transcript-empty">Сообщений пока нет. Напишите задачу ниже.</p>}
+      {turns.length === 0 && !sourceLabel && (canWrite ? (
+        <div className="transcript-empty">
+          <Icon name="chat" size={32} />
+          <h3>С чего начнём?</h3>
+          <p className="muted">Опишите задачу или прикрепите файлы.</p>
+        </div>
+      ) : <p className="muted transcript-empty">Сообщений пока нет.</p>)}
       {turns.map(turn => {
         const active = turn === chat.activeTurn;
         const completed = 'state' in turn ? turn : undefined;
@@ -509,9 +540,7 @@ function TurnView({ turn, target, workingDirectory, changesetTemplate, active, c
         {onEdit && (
           <button type="button" className="turn-action" aria-label={editBlockedReason ?? 'Редактировать сообщение'}
             title={editBlockedReason ?? 'Редактировать сообщение'} disabled={!!editBlockedReason} onClick={onEdit}>
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <path d="m14 6 4 4M4 20l1-4L16 5a2.8 2.8 0 0 1 4 4L9 20Z" />
-            </svg>
+            <Icon name="edit" size={16} />
           </button>
         )}
         <div className="message message-user"><MessageView message={turn.message} /></div>
@@ -546,7 +575,7 @@ function TurnView({ turn, target, workingDirectory, changesetTemplate, active, c
               </svg>
             </button>
           )}
-          {turn.usage?.model && <span className="muted working">Модель: {turn.usage.model}</span>}
+          {turn.usage?.model && <span className="muted working"><span className="visually-hidden">Модель: </span>{turn.usage.model}</span>}
         </div>
       )}
     </article>
@@ -913,6 +942,7 @@ function Composer(props: {
   const previousLevel = model?.id === currentModel?.id ? currentModel?.config?.thinkingLevel : undefined;
   const requestedLevel = pickedThinkingLevel ?? previousLevel;
   const selectedLevel = thinking?.readOnly ? undefined : levels.find(level => level.value === requestedLevel);
+  const effort = selectedLevel ?? defaultLevel;
   const reasoningChoice = selectedLevel?.value !== defaultLevel?.value ? selectedLevel?.value ?? '' : '';
 
   const chooseModel = (id: string) => {
@@ -1002,61 +1032,6 @@ function Composer(props: {
         attachFiles(Array.from(event.dataTransfer.files));
       }}
     >
-      <div className="composer-input" data-draft={text}>
-        <input
-          ref={fileInput}
-          type="file"
-          multiple
-          hidden
-          onChange={event => {
-            attachFiles(Array.from(event.currentTarget.files ?? []));
-            event.currentTarget.value = '';
-          }}
-        />
-        <button type="button" disabled={disabled} onClick={() => fileInput.current?.click()} title="Прикрепить файлы" aria-label="Прикрепить файлы" className="icon-button">+</button>
-        <textarea
-          ref={textarea}
-          value={text}
-          onChange={event => updateText(event.target.value)}
-          readOnly={sendPending}
-          onKeyDown={onKeyDown}
-          onPaste={event => {
-            const files = Array.from(event.clipboardData.files);
-            if (!files.length) return;
-            if (!event.clipboardData.getData('text/plain')) event.preventDefault();
-            attachFiles(files);
-          }}
-          placeholder={activeTurn ? 'Агент работает…' : 'Сообщение агенту'}
-          title="Enter — отправить, Shift+Enter — новая строка"
-          rows={1}
-          disabled={disabled}
-          aria-label="Сообщение агенту"
-        />
-        <DictationButton disabled={disabled || sendPending || !props.visible} onInsert={transcript => {
-          const input = textarea.current;
-          if (!input || input.disabled || input.readOnly) return;
-          const { value, selectionStart, selectionEnd } = input;
-          const insertion = dictationInsertion(value, selectionStart, selectionEnd, transcript);
-          input.setRangeText(insertion, selectionStart, selectionEnd, 'end');
-          updateText(input.value);
-          input.focus();
-        }} />
-        {activeTurn ? (
-          <button type="button" className="composer-action" disabled={disabled} onClick={() => void store.run({ op: 'cancelTurn', ...target, turnId: activeTurn.id })}>
-            Остановить
-          </button>
-        ) : (
-          <button
-            type="submit"
-            className="primary composer-action composer-send"
-            aria-label={sendPending ? 'Отправка…' : 'Отправить'}
-            disabled={disabled || sendPending || configPending || (!text.trim() && draftFiles.length === 0)}
-          >
-            <span className="composer-send-label">{sendPending ? 'Отправка…' : 'Отправить'}</span>
-            <span className="composer-send-icon" aria-hidden="true">{sendPending ? '…' : '↑'}</span>
-          </button>
-        )}
-      </div>
       {(showPlan || items.length > 0) && (
         <div className="composer-attachments" role="group" aria-label="Команды и навыки">
           {showPlan && <button type="button" onClick={() => { setText('/plan'); textarea.current?.focus(); }}>/plan · Планирование</button>}
@@ -1082,30 +1057,96 @@ function Composer(props: {
           ))}
         </div>
       )}
-      <div className="row composer-controls" aria-busy={configPending}>
-        <div className="composer-modes">{modeControls}</div>
-        <div className="composer-model-options">
+      <div className="composer-input" data-draft={text}>
+        <input
+          ref={fileInput}
+          type="file"
+          multiple
+          hidden
+          onChange={event => {
+            attachFiles(Array.from(event.currentTarget.files ?? []));
+            event.currentTarget.value = '';
+          }}
+        />
+        <button type="button" disabled={disabled} onClick={() => fileInput.current?.click()} title="Прикрепить файлы" aria-label="Прикрепить файлы" className="icon-button composer-attach">
+          <Icon name="plus" size={21} />
+        </button>
+        <textarea
+          ref={textarea}
+          value={text}
+          onChange={event => updateText(event.target.value)}
+          readOnly={sendPending}
+          onKeyDown={onKeyDown}
+          onPaste={event => {
+            const files = Array.from(event.clipboardData.files);
+            if (!files.length) return;
+            if (!event.clipboardData.getData('text/plain')) event.preventDefault();
+            attachFiles(files);
+          }}
+          placeholder={activeTurn ? 'Агент работает…' : 'Сообщение агенту'}
+          title="Enter — отправить, Shift+Enter — новая строка"
+          rows={1}
+          disabled={disabled}
+          aria-label="Сообщение агенту"
+        />
+        <div className="composer-controls" role="group" aria-label="Параметры сообщения" aria-busy={configPending}>
+          {modeControls}
           {models.length > 0 ? (
-            <select value={choice} onChange={event => chooseModel(event.currentTarget.value)} aria-label="Модель" disabled={disabled || sendPending}>
+            <ComposerSelect
+              label="Модель"
+              icon="model"
+              caption={model?.name ?? 'Модель хоста'}
+              description={!choice && defaultModel ? 'По умолчанию' : undefined}
+              value={choice}
+              disabled={disabled || sendPending}
+              onChange={chooseModel}
+            >
               <option value="">{defaultModel ? `${defaultModel.name} · по умолчанию` : 'Модель хоста'}</option>
               {models.filter(candidate => candidate.id !== defaultModel?.id).map(candidate => <option key={candidate.id} value={candidate.id}>{candidate.name}</option>)}
-            </select>
-          ) : <span className="muted">Модель хоста</span>}
+            </ComposerSelect>
+          ) : <span className="composer-static">Модель хоста</span>}
           {levels.length > 0 ? (
-            <select
-              aria-label="Уровень reasoning"
+            <ComposerSelect
+              label="Уровень reasoning"
+              icon="effort"
+              caption={effort?.label ?? 'Авто'}
+              shortCaption={effort?.value === 'xhigh' ? 'XHigh' : undefined}
+              description={thinking?.description}
               value={reasoningChoice}
               disabled={disabled || sendPending || thinking?.readOnly || (levels.length === 1 && !!defaultLevel)}
-              title={thinking?.description}
-              onChange={event => setPickedThinkingLevel(event.currentTarget.value)}
+              onChange={setPickedThinkingLevel}
             >
               <option value="">{defaultLevel ? `${defaultLevel.label} · по умолчанию` : 'Автовыбор уровня'}</option>
               {levels.filter(level => level !== defaultLevel).map(level => <option key={level.value} value={level.value} title={level.description}>{level.label}</option>)}
-            </select>
+            </ComposerSelect>
           ) : thinking?.readOnly && typeof thinking.default === 'string' ? (
-            <span className="muted" title={thinking.description}>{thinking.default} · по умолчанию</span>
+            <span className="composer-static" title={thinking.description}>{thinking.default}</span>
           ) : null}
         </div>
+        <DictationButton disabled={disabled || sendPending || !props.visible} onInsert={transcript => {
+          const input = textarea.current;
+          if (!input || input.disabled || input.readOnly) return;
+          const { value, selectionStart, selectionEnd } = input;
+          const insertion = dictationInsertion(value, selectionStart, selectionEnd, transcript);
+          input.setRangeText(insertion, selectionStart, selectionEnd, 'end');
+          updateText(input.value);
+          input.focus();
+        }} />
+        {activeTurn ? (
+          <button type="button" className="composer-action composer-stop" aria-label="Остановить" title="Остановить" disabled={disabled} onClick={() => void store.run({ op: 'cancelTurn', ...target, turnId: activeTurn.id })}>
+            <Icon name="stop" size={18} />
+          </button>
+        ) : (
+          <button
+            type="submit"
+            className="primary composer-action composer-send"
+            title={sendPending ? 'Отправка…' : 'Отправить'}
+            aria-label={sendPending ? 'Отправка…' : 'Отправить'}
+            disabled={disabled || sendPending || configPending || (!text.trim() && draftFiles.length === 0)}
+          >
+            {sendPending ? '…' : <Icon name="send" size={20} />}
+          </button>
+        )}
       </div>
     </form>
   );

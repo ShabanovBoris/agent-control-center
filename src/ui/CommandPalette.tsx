@@ -19,6 +19,7 @@ import { CallCancelled } from '../errors';
 import { pinnedKeys } from '../session-list';
 import { describeError, store, useAppState } from '../store';
 import { HighlightedText } from './HighlightedText';
+import { Icon } from './Icon';
 
 type DeepState =
   | { phase: 'idle' }
@@ -117,7 +118,7 @@ export function CommandPalette({ onClose, onNavigate }: { onClose(): void; onNav
     });
   };
 
-  const onKeyDown = (event: KeyboardEvent<HTMLDialogElement>) => {
+  const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.key === 'ArrowDown') { event.preventDefault(); move(1); return; }
     if (event.key === 'ArrowUp') { event.preventDefault(); move(-1); return; }
     if (event.key === 'Home') { event.preventDefault(); if (flat[0]) setActiveKey(flat[0].key); return; }
@@ -149,10 +150,10 @@ export function CommandPalette({ onClose, onNavigate }: { onClose(): void; onNav
       aria-labelledby={heading}
       onCancel={event => { event.preventDefault(); onClose(); }}
       onClick={event => { if (event.target === event.currentTarget) onClose(); }}
-      onKeyDown={onKeyDown}
     >
       <h2 id={heading} className="visually-hidden">Поиск по сессиям и истории</h2>
       <header className="palette-header">
+        <Icon name="search" size={20} />
         <input
           ref={input}
           className="palette-input"
@@ -160,13 +161,15 @@ export function CommandPalette({ onClose, onNavigate }: { onClose(): void; onNav
           maxLength={200}
           placeholder="Сессия, папка, сообщение…"
           role="combobox"
+          aria-label="Поиск по сессиям и истории"
           aria-expanded={flat.length > 0}
           aria-controls="palette-list"
           aria-autocomplete="list"
           aria-activedescendant={active ? optionId(activeIndex) : undefined}
+          onKeyDown={onKeyDown}
           onChange={event => setQuery(event.target.value)}
         />
-        <button type="button" className="palette-close" aria-label="Закрыть поиск" onClick={onClose}>Esc</button>
+        <button type="button" className="palette-close icon-button" aria-label="Закрыть поиск" title="Закрыть поиск (Esc)" onClick={onClose}><Icon name="close" /></button>
       </header>
       <div className="palette-list" id="palette-list" role="listbox" aria-label="Результаты поиска">
         {groups.map(group => (
@@ -185,7 +188,7 @@ export function CommandPalette({ onClose, onNavigate }: { onClose(): void; onNav
                   onClick={() => choose(item)}
                 >
                   <div className="palette-option-title">
-                    <HighlightedText text={item.title.text} ranges={item.title.ranges} />
+                    <span><HighlightedText text={item.title.text} ranges={item.title.ranges} /></span>
                     {item.archived && <span className="palette-badge">архив</span>}
                     {item.origin === 'history' && <span className="palette-badge">из истории</span>}
                     {item.origin === 'loaded' && <span className="palette-badge">открытая сессия</span>}

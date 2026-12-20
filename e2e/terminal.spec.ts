@@ -245,11 +245,16 @@ test('два терминала: переключение без закрыти�
   await expect(app.locator('.terminal-status .terminal-cwd')).toHaveText('/mock/workspace/src');
   await expect.poll(() => screenText(app)).toContain('marker-two');
 
-  // Форма поверх сцены не размонтирует панели: отмена возвращает тот же вывод.
+  // Под формой прежний терминал остаётся смонтированным, но не принимает ввод.
   await app.getByRole('button', { name: 'Новый терминал' }).click();
   await expect(app.locator('.terminal-form')).toBeVisible();
+  const terminalInput = activePane(app).locator('.xterm-helper-textarea');
+  await terminalInput.focus();
+  await expect(terminalInput).not.toBeFocused();
   await app.getByRole('button', { name: 'Отмена' }).click();
   await expect(app.locator('.terminal-form')).toHaveCount(0);
+  await terminalInput.focus();
+  await expect(terminalInput).toBeFocused();
   await expect.poll(() => screenText(app)).toContain('marker-two');
 
   // Уход со страницы и F5 восстанавливают набор и выбранный терминал.

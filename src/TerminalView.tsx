@@ -14,6 +14,7 @@ import {
 import { DirectoryTree } from './ui/DirectoryTree';
 import { RenameDialog } from './ui/RenameDialog';
 import { TerminalList, type TerminalListEntry } from './ui/TerminalList';
+import { Icon } from './ui/Icon';
 import { directoryHistory, rememberDirectory } from './recent-directories';
 import { isAbsoluteHostPath } from './session-config';
 
@@ -474,14 +475,17 @@ export function TerminalView({ hosts, connected, overviewLoaded, onClose }: {
   return (
     <div className="terminal-page">
       <header className="terminal-header">
-        <button className="mobile-back" aria-controls="sidebar" onClick={onClose}>‹ Сессии</button>
+        <button className="mobile-back icon-button" aria-label="К списку сессий" aria-controls="sidebar" onClick={onClose}><Icon name="back" size={22} /></button>
         <h2>Терминал</h2>
         <div className="terminal-actions">
           <div className="dictation-slot" ref={setDictationSlot} />
           {!waitingOverview && !showForm && (
-            <button type="button" className="terminal-new" disabled={busy} onClick={openForm}>Новый терминал</button>
+            <button type="button" className="terminal-new" aria-label="Новый терминал" title="Новый терминал" disabled={busy} onClick={openForm}>
+              <Icon name="plus" size={16} />
+              <span>Новый терминал</span>
+            </button>
           )}
-          <button type="button" onClick={onClose}>Закрыть</button>
+          <button type="button" className="icon-button" aria-label="Закрыть" title="Закрыть" onClick={onClose}><Icon name="close" /></button>
         </div>
       </header>
 
@@ -510,7 +514,7 @@ export function TerminalView({ hosts, connected, overviewLoaded, onClose }: {
             />
           )}
           <div className="terminal-stage">
-            <div className="terminal-stack">
+            <div className="terminal-stack" inert={showForm}>
               {rows.map(entry => {
                 const key = rowKey(entry.hostId, entry.uri);
                 const view = channels.get(key);
@@ -543,6 +547,7 @@ export function TerminalView({ hosts, connected, overviewLoaded, onClose }: {
             </div>
             {showForm && (
               <form className="terminal-form terminal-form-overlay" onSubmit={event => { event.preventDefault(); void open(); }}>
+                <h3><Icon name="terminal" size={22} />Новый терминал</h3>
                 <label>
                   Хост
                   <select value={formHostId} onChange={event => changeHost(event.target.value)} disabled={busy}>

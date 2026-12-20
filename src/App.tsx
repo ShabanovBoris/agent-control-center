@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { ChatInteractivity, ChatOriginKind, type SessionChatSummary, type SessionState } from '@microsoft/agent-host-protocol';
 import type {
   AgentOverview,
@@ -21,6 +21,7 @@ import { panelVisibility } from './panel-presence';
 import { pinnedKeys, sortSessions, unreadCounts } from './session-list';
 import { NotificationsButton } from './ui/NotificationsButton';
 import { DirectoryTree } from './ui/DirectoryTree';
+import { Icon } from './ui/Icon';
 import { directoryHistory, rememberDirectory } from './recent-directories';
 import {
   branchFieldOf,
@@ -78,6 +79,9 @@ export function App() {
     return () => window.removeEventListener('hashchange', onHashChange);
   }, []);
   const mobile = useMediaQuery('(max-width: 760px)');
+  const coarsePointer = useMediaQuery('(any-pointer: coarse)');
+  const touchActions = mobile || coarsePointer;
+  useKeyboardViewport(touchActions);
   // Presence и badge непрочитанных считаются от одного и того же «detail реально показан».
   const { detailVisible, presence } = panelVisibility(selection, { creating, showHealth, showTerminal, sessionList: showSessionList, mobile });
   usePresence(presence);
@@ -98,10 +102,18 @@ export function App() {
   const navigate = (next: Selection) => {
     setCreating(false);
     setShowHealth(false);
+    setShowTerminal(false);
     setSelection(next);
     setRevealSeq(value => value + 1);
     setShowSessionList(false);
     setPaletteOpen(false);
+  };
+
+  const startSession = () => {
+    setCreating(true);
+    setShowHealth(false);
+    setShowTerminal(false);
+    setShowSessionList(false);
   };
 
   const pinned = useMemo(() => pinnedKeys(sessionUserState.pinned), [sessionUserState.pinned]);
@@ -135,20 +147,9 @@ export function App() {
       <aside className="sidebar" id="sidebar">
         <header className="brand">
           <div className="brand-heading">
+            <img src="/icons/icon-192.png" width="28" height="28" alt="" />
             <h1>Agent Control Center</h1>
             <div className="brand-actions">
-              <button
-                type="button"
-                className="updates-button"
-                aria-pressed={showTerminal}
-                onClick={() => { setShowTerminal(true); setShowHealth(false); setCreating(false); setShowSessionList(false); }}
-              >Терминал</button>
-              <button
-                type="button"
-                className="updates-button"
-                aria-pressed={showHealth}
-                onClick={() => { setShowHealth(true); setShowTerminal(false); setShowSessionList(false); }}
-              >Диагностика</button>
               <NotificationsButton connected={backendConnected} />
               <UpdatesButton connected={backendConnected} />
             </div>
@@ -158,6 +159,20 @@ export function App() {
           )}
         </header>
 
+        <div className="sidebar-actions">
+          <button type="button" className="search-button" aria-keyshortcuts="Meta+K Control+K" title="Поиск по сессиям и истории" onClick={() => setPaletteOpen(true)}>
+            <Icon name="search" size={16} />
+            Поиск <kbd className="palette-kbd">{navigator.userAgent.includes('Mac') ? '⌘K' : 'Ctrl K'}</kbd>
+          </button>
+          <button className="primary" onClick={startSession}><Icon name="plus" />Новая сессия</button>
+          {hasDetail && showSessionList && (
+            <button className="mobile-return" onClick={() => setShowSessionList(false)}>
+              {creating ? 'К форме' : showTerminal ? 'К терминалу' : showHealth ? 'К диагностике' : 'К открытому чату'}
+              <Icon name="back" size={16} />
+            </button>
+          )}
+        </div>
+
         <div className="counters" role="group" aria-label="Фильтр сессий">
           <Counter label="Все" value={counts.all} active={filter === 'all'} onSelect={() => setFilter('all')} />
           <Counter label="В работе" value={counts.active} active={filter === 'active'} onSelect={() => setFilter('active')} />
@@ -165,19 +180,9 @@ export function App() {
           <Counter label="Архив" value={counts.archived} active={filter === 'archived'} onSelect={() => setFilter('archived')} />
         </div>
 
-        <div className="sidebar-actions">
-          <button type="button" className="search-button" aria-keyshortcuts="Meta+K Control+K" title="Поиск по сессиям и истории" onClick={() => setPaletteOpen(true)}>
-            Поиск <span className="palette-kbd">{navigator.userAgent.includes('Mac') ? '⌘K' : 'Ctrl K'}</span>
-          </button>
-          <button className="primary" onClick={() => { setCreating(true); setShowHealth(false); setShowTerminal(false); setShowSessionList(false); }}>Новая сессия</button>
-          {hasDetail && showSessionList && (
-            <button className="mobile-return" onClick={() => setShowSessionList(false)}>{creating ? 'К форме' : showTerminal ? 'К терминалу' : showHealth ? 'К диагностике' : 'К открытому чату'}</button>
-          )}
-        </div>
-
         <nav className="session-list" aria-label="Сессии">
           {visible.length === 0 && (
-            <p className="muted pad">{sessions.length === 0 ? 'Сессий пока нет.' : 'Под этот фильтр ничего не подходит.'}</p>
+            <p className="muted list-empty">{!overviewLoaded ? 'Загрузка сессий…' : sessions.length === 0 ? 'Сессий пока нет.' : 'Под этот фильтр ничего не подходит.'}</p>
           )}
           {visible.map(session => {
             const { hostId, summary } = session;
@@ -195,6 +200,7 @@ export function App() {
                 defaultChat={live?.defaultChat ?? summary.defaultChat}
                 connected={backendConnected && overview.hosts.some(host => host.id === hostId && host.status === 'connected')}
                 backendConnected={backendConnected}
+                touchActions={touchActions}
                 pinned={pinned.has(key)}
                 unread={hideUnread ? 0 : unread.get(key) ?? 0}
                 selected={!creating && !showHealth && !showTerminal && selection?.hostId === hostId && selection.sessionUri === sessionUri ? selection : null}
@@ -210,6 +216,18 @@ export function App() {
           })}
         </nav>
 
+        <div className="sidebar-tools">
+          <button
+            type="button"
+            aria-pressed={showTerminal}
+            onClick={() => { setShowTerminal(true); setShowHealth(false); setCreating(false); setShowSessionList(false); }}
+          ><Icon name="terminal" />Терминал</button>
+          <button
+            type="button"
+            aria-pressed={showHealth}
+            onClick={() => { setShowHealth(true); setShowTerminal(false); setShowSessionList(false); }}
+          ><Icon name="activity" />Диагностика</button>
+        </div>
         <HostsPanel hosts={overview.hosts} backendConnected={backendConnected} />
       </aside>
 
@@ -225,7 +243,7 @@ export function App() {
           <HealthView onClose={() => { setShowHealth(false); setShowSessionList(true); }} />
         ) : creating ? (
           <>
-            <button className="mobile-back mobile-form-back" aria-controls="sidebar" onClick={() => setShowSessionList(true)}>‹ Сессии</button>
+            <button className="mobile-back mobile-form-back" aria-controls="sidebar" onClick={() => setShowSessionList(true)}><Icon name="back" />Сессии</button>
             <NewSession
               hosts={overview.hosts}
               backendConnected={backendConnected}
@@ -265,8 +283,14 @@ export function App() {
             }}
           />
         ) : (
-          <div className="empty">
-            <p>Выберите сессию слева или создайте новую.</p>
+          <div className="empty welcome">
+            <Icon name="chat" size={36} />
+            <h2>Начните диалог с агентом</h2>
+            <p>{sessions.length ? 'Выберите сессию слева или создайте новую.' : 'Выберите хост, агента и рабочую папку для первой сессии.'}</p>
+            <div className="row">
+              <button className="primary" onClick={startSession}><Icon name="plus" />Создать сессию</button>
+              <button onClick={() => setPaletteOpen(true)}><Icon name="search" size={16} />Найти в истории</button>
+            </div>
           </div>
         )}
       </main>
@@ -316,10 +340,10 @@ function UpdatesButton({ connected }: { connected: boolean }) {
 
   return (
     <>
-      <button className="updates-button" type="button" aria-haspopup="dialog" title="Проверить обновления" disabled={!connected} onClick={() => {
+      <button className="icon-button" type="button" aria-label="Обновления" aria-haspopup="dialog" title="Проверить обновления" disabled={!connected} onClick={() => {
         dialog.current?.showModal();
         void check();
-      }}>Обновления</button>
+      }}><Icon name="refresh" /></button>
       <dialog ref={dialog} className="dialog" aria-labelledby={heading} onCancel={event => { if (applying) event.preventDefault(); }}>
         <h3 id={heading}>Обновления</h3>
         {state.phase === 'checking' && <p role="status">Проверяем версии…</p>}
@@ -362,6 +386,28 @@ function useMediaQuery(query: string): boolean {
   return matches;
 }
 
+// При экранной клавиатуре Safari может менять только visualViewport, оставляя 100dvh прежним.
+function useKeyboardViewport(enabled: boolean) {
+  useEffect(() => {
+    const viewport = window.visualViewport;
+    if (!enabled || !viewport) return;
+    const style = document.documentElement.style;
+    const update = () => {
+      if (viewport.scale === 1 && viewport.height < window.innerHeight) {
+        style.setProperty('--visible-height', `${viewport.height}px`);
+      } else {
+        style.removeProperty('--visible-height');
+      }
+    };
+    update();
+    viewport.addEventListener('resize', update);
+    return () => {
+      viewport.removeEventListener('resize', update);
+      style.removeProperty('--visible-height');
+    };
+  }, [enabled]);
+}
+
 function Counter(props: { label: string; value: number; active: boolean; attention?: boolean; onSelect(): void }) {
   return (
     <button
@@ -379,13 +425,14 @@ export function PhaseBadge({ phase }: { phase: Phase }) {
   return <span className={`badge badge-${phase}`}>{PHASE_LABEL[phase]}</span>;
 }
 
-function SessionRow({ session, catalog, defaultChat, selected, connected, backendConnected, pinned, unread, onSelect }: {
+function SessionRow({ session, catalog, defaultChat, selected, connected, backendConnected, touchActions, pinned, unread, onSelect }: {
   session: SessionOverview;
   catalog: readonly SessionChatSummary[] | undefined;
   defaultChat: string | undefined;
   selected: Selection | null;
   connected: boolean;
   backendConnected: boolean;
+  touchActions: boolean;
   pinned: boolean;
   unread: number;
   onSelect(chatUri?: string): void;
@@ -423,11 +470,12 @@ function SessionRow({ session, catalog, defaultChat, selected, connected, backen
         {subchats.length > 0 && (
           <button type="button" className="session-disclosure" aria-expanded={expanded} aria-controls={treeId}
             aria-label={`Подчаты: ${summary.title || 'Без названия'}`} onClick={() => setExpanded(value => !value)}>
-            <span aria-hidden="true">{expanded ? '▾' : '▸'}</span>
+            <Icon name="down" size={16} />
           </button>
         )}
         <button className="session-open" onClick={() => onSelect()} aria-current={mainSelected}>
           <span className="session-title-line">
+            {pinned && <Icon name="star" size={14} />}
             <span className="session-title" title={summary.title || undefined}>{title}</span>
             {unread > 0 && (
               <span className="session-unread" title={`Непрочитанных ходов: ${unread}`} aria-label={`Непрочитанных ходов: ${unread}`}>
@@ -442,7 +490,7 @@ function SessionRow({ session, catalog, defaultChat, selected, connected, backen
           </span>
           {summary.activity && <span className="session-activity">{summary.activity}</span>}
         </button>
-        <div className="session-row-actions">
+        <SessionRowActions title={title} touch={touchActions}>
           <button
             type="button"
             className="session-rename"
@@ -451,7 +499,8 @@ function SessionRow({ session, catalog, defaultChat, selected, connected, backen
             disabled={!backendConnected || busy}
             onClick={() => setRenaming(true)}
           >
-            <span aria-hidden="true">✎</span>
+            <Icon name="edit" size={16} />
+            {touchActions && 'Переименовать'}
           </button>
           <button
             type="button"
@@ -462,12 +511,14 @@ function SessionRow({ session, catalog, defaultChat, selected, connected, backen
             disabled={!backendConnected || busy}
             onClick={() => void togglePin()}
           >
-            <span aria-hidden="true">{pinned ? '★' : '☆'}</span>
+            <Icon name="star" size={16} />
+            {touchActions && (pinned ? 'Открепить' : 'Закрепить')}
           </button>
           <button className="session-archive" aria-label={`${label}: ${title}`} title={archived ? 'Восстановить из архива' : label} disabled={!connected || busy} onClick={() => void toggleArchive()}>
-            {label}
+            <Icon name={archived ? 'restore' : 'archive'} size={16} />
+            {touchActions && label}
           </button>
-        </div>
+        </SessionRowActions>
       </div>
       {subchats.length > 0 && (
         <div id={treeId} hidden={!expanded}>
@@ -486,6 +537,30 @@ function SessionRow({ session, catalog, defaultChat, selected, connected, backen
         />
       )}
     </div>
+  );
+}
+
+function SessionRowActions({ title, touch, children }: { title: string; touch: boolean; children: ReactNode }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  if (!touch) return <div className="session-row-actions">{children}</div>;
+  const label = `Действия: ${title}`;
+  return (
+    <>
+      <button type="button" className="icon-button" aria-haspopup="dialog" aria-label={label} onClick={() => dialog.current?.showModal()}>
+        <Icon name="more" />
+      </button>
+      <dialog ref={dialog} className="session-actions-sheet" aria-label={label} onClick={event => {
+        if (event.target === event.currentTarget || (event.target as Element).closest('button')) event.currentTarget.close();
+      }}>
+        <div className="session-row-actions">
+          <header>
+            <strong>{title}</strong>
+            <button type="button" className="icon-button" aria-label="Закрыть"><Icon name="close" /></button>
+          </header>
+          {children}
+        </div>
+      </dialog>
+    </>
   );
 }
 
@@ -534,10 +609,12 @@ function HostsPanel({ hosts, backendConnected }: { hosts: readonly HostOverview[
     <details className="hosts">
       <summary>
         <span className="hosts-summary">
+          {hosts.length > 0 && <span className={connected === hosts.length && backendConnected ? 'dot dot-connected' : 'dot dot-connecting'} aria-hidden="true" />}
           <strong>Хосты и агенты</strong>
           {hosts.length > 0 && <span className={connected < hosts.length ? 'badge badge-warn' : 'muted'}>Подключено: {connected}/{hosts.length}</span>}
           {needsSetup && <span className="badge badge-warn">Настройка агентов</span>}
         </span>
+        <Icon name="down" size={16} />
       </summary>
       <div className="host-list">
         {hosts.map(host => (
@@ -816,19 +893,21 @@ function NewSessionForm({ host, hosts, backendConnected, onHostChange, onCancel,
 
   return (
     <form className="new-session" onSubmit={event => void submit(event)}>
-      <h2>Новая сессия</h2>
-      <label>
-        Хост
-        <select value={hostId} onChange={event => onHostChange(event.target.value)} disabled={pending}>
-          {hosts.map(candidate => <option key={candidate.id} value={candidate.id}>{candidate.label}</option>)}
-        </select>
-      </label>
-      <label>
-        Агент
-        <select value={provider} onChange={event => setProvider(event.target.value)} disabled={pending}>
-          {host.agents.map(agent => <option key={agent.provider} value={agent.provider}>{agent.displayName}</option>)}
-        </select>
-      </label>
+      <h2><Icon name="chat" size={22} />Новая сессия</h2>
+      <div className="session-endpoint">
+        <label>
+          Хост
+          <select value={hostId} onChange={event => onHostChange(event.target.value)} disabled={pending}>
+            {hosts.map(candidate => <option key={candidate.id} value={candidate.id}>{candidate.label}</option>)}
+          </select>
+        </label>
+        <label>
+          Агент
+          <select value={provider} onChange={event => setProvider(event.target.value)} disabled={pending}>
+            {host.agents.map(agent => <option key={agent.provider} value={agent.provider}>{agent.displayName}</option>)}
+          </select>
+        </label>
+      </div>
       <div className="directory-picker">
         <label htmlFor="working-directory">Рабочая папка на хосте</label>
         <div className="directory-field">
@@ -848,7 +927,7 @@ function NewSessionForm({ host, hosts, backendConnected, onHostChange, onCancel,
           </select>
         </label>
       )}
-      <p className="session-branch" aria-live="polite">Ветка: {branchStatus}</p>
+      <p className="session-branch" aria-live="polite"><Icon name="branch" size={16} />Ветка: {branchStatus}</p>
       {targetField && targetSelectable && (
         <div className="session-config">
           <label>

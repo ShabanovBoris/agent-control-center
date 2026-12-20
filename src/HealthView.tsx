@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import type { HealthSnapshot, HostHealth, HostOverview, LogTail } from '../shared/protocol';
 import { HOST_STATUS_LABEL, timeAgo } from './format';
 import { describeError, store, useAppState } from './store';
+import { Icon } from './ui/Icon';
 
 const LOG_REFRESH_MS = 5000;
 const SDK_LABEL = { codex: 'Codex', claude: 'Claude SDK' } as const;
@@ -232,16 +233,17 @@ export function HealthView({ onClose }: { onClose(): void }) {
   return (
     <div className="health">
       <header className="health-header">
-        <button className="mobile-back" aria-controls="sidebar" onClick={onClose}>‹ Сессии</button>
+        <button className="mobile-back icon-button" aria-label="К списку сессий" aria-controls="sidebar" onClick={onClose}><Icon name="back" size={22} /></button>
         <h2>Здоровье хостов и журналы</h2>
         <div className="health-actions">
           <button type="button" disabled={!connected || healthLoading} onClick={() => void loadHealth()}>
+            <Icon name="refresh" size={16} />
             {healthLoading ? 'Обновляем…' : 'Обновить данные'}
           </button>
           <button type="button" disabled={!connected || restarting} onClick={() => void restartServices()}>
             {restarting ? 'Перезапускаем…' : 'Перезапустить службы'}
           </button>
-          <button type="button" onClick={onClose}>Закрыть</button>
+          <button type="button" className="icon-button" aria-label="Закрыть" title="Закрыть" onClick={onClose}><Icon name="close" /></button>
         </div>
       </header>
 

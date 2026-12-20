@@ -5,6 +5,7 @@ import {
 import type { DirectoryListing } from '../../shared/protocol';
 import { directorySourceHint, initialTreePath } from '../directory-tree';
 import { describeError, store } from '../store';
+import { Icon } from './Icon';
 
 interface DirectoryTreeProps {
   hostId: string;
@@ -65,6 +66,7 @@ export function DirectoryTree({ hostId, initialPath, disabled, onChoose }: Direc
   return (
     <div className="directory-tree">
       <button type="button" className="directory-tree-toggle" aria-expanded={open} aria-controls={panelId} disabled={disabled} onClick={toggle}>
+        <Icon name="folder" size={16} />
         {open ? 'Скрыть дерево' : 'Дерево папок'}
       </button>
       {open && (
@@ -95,10 +97,10 @@ export function DirectoryTree({ hostId, initialPath, disabled, onChoose }: Direc
                             if (child) void load(child);
                           }}
                         >
-                          <span aria-hidden="true">📁 </span>{entry.name}
+                          <Icon name="folder" size={16} />{entry.name}
                         </button>
                       )
-                      : <span className="directory-tree-file"><span aria-hidden="true">📄 </span>{entry.name}</span>}
+                      : <span className="directory-tree-file"><Icon name="file" size={16} />{entry.name}</span>}
                   </li>
                 ))}
               </ul>

@@ -1,6 +1,7 @@
 import { useId, useRef, useState } from 'react';
 import type { PushConfigResult, PushTestResult } from '../../shared/protocol';
 import { describeError, store } from '../store';
+import { Icon } from './Icon';
 import {
   isIosDevice, isStandalone, pushAvailability, toPushSubscriptionPayload, urlBase64ToUint8Array,
   type PushAvailability,
@@ -151,7 +152,8 @@ export function NotificationsButton({ connected }: { connected: boolean }) {
   return (
     <>
       <button
-        className="updates-button"
+        className="icon-button"
+        aria-label="Уведомления"
         type="button"
         aria-haspopup="dialog"
         title="Уведомления"
@@ -160,7 +162,7 @@ export function NotificationsButton({ connected }: { connected: boolean }) {
           dialog.current?.showModal();
           void inspect();
         }}
-      >Уведомления</button>
+      ><Icon name="bell" /></button>
       <dialog ref={dialog} className="dialog notifications-dialog" aria-labelledby={heading}>
         <h3 id={heading}>Уведомления</h3>
         {!availability ? <p role="status">Проверяем…</p> : (
