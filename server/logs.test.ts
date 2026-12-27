@@ -22,7 +22,6 @@ test('журналы доступны только фиксированным л
   assert.deepEqual(sources.map(item => [item.hostId, item.fileName, item.startCommand]), [
     ['local', '.local/host.log', 'npm run host -- --log'],
     ['wbllm', '.local/wbllm-host.log', 'npm run host:wbllm -- --log'],
-    ['glm', '.local/glm-host.log', 'npm run host:glm -- --log'],
   ]);
   for (const item of sources) assert.ok(isAbsolute(item.path), item.path);
   assert.deepEqual(localLogSources([]), []);

@@ -21,10 +21,6 @@ const wbllmHost: LocalHost = {
   id: 'wbllm', label: 'WBLLM', port: 8093,
   tokenFile: '/project/.local/wbllm-host-token', serverData: '/project/.local/wbllm-host-data', agents: ['codex'],
 };
-const glmHost: LocalHost = {
-  id: 'glm', label: 'GLM', port: 8094,
-  tokenFile: '/project/.local/glm-host-token', serverData: '/project/.local/glm-host-data', agents: ['codex'],
-};
 const hosts = [localHost, wbllmHost];
 const config: AppConfig = { listen: { host: '127.0.0.1', port: 8090 }, hosts: [] };
 
@@ -41,7 +37,7 @@ function serviceOf(host: LocalHost): UpService {
 }
 
 function instance(host: LocalHost): HostInstance {
-  return { id: `fake-${host.id}`, pid: host.id === 'local' ? 8101 : host.id === 'wbllm' ? 8102 : 8103, roots: {}, env: {} };
+  return { id: `fake-${host.id}`, pid: host.id === 'local' ? 8101 : 8102, roots: {}, env: {} };
 }
 
 class FakeChild implements UpChild {
@@ -311,6 +307,7 @@ test('нет provider env или ключей — ошибка до spawn', asyn
     assert.equal(await harness.run(), 1);
     assert.equal(harness.spawns.length, 0);
     assert.ok(harness.text().includes('.local/model-provider.env'), harness.text());
+    assert.ok(harness.text().includes('WBLLM_API_KEY'), harness.text());
   }
 });
 
@@ -736,11 +733,10 @@ test('supervised: другой up — код 0 без проб и спавна',
   assert.equal(harness.released, undefined);
 });
 
-test('up запускает WBLLM и GLM с раздельными портами и ждёт подключения обоих', async () => {
-  const harness = new Harness({ ready: true, env: { GLM_API_KEY: 'glm-key' } });
-  harness.options.hosts = [...hosts, glmHost];
-  const glmOverview: Overview['hosts'][number] = { id: 'glm', label: 'GLM', status: 'reconnecting', agents: [] };
-  harness.backendOverview.hosts.push(glmOverview);
+test('up ждёт подключения обоих хостов перед запуском панели', async () => {
+  const harness = new Harness({ ready: true });
+  const wbllm = harness.backendOverview.hosts.find(host => host.id === 'wbllm')!;
+  wbllm.status = 'reconnecting';
   const probeBackend = harness.options.deps.probeBackend;
   let markProbed!: () => void;
   const probed = new Promise<void>(resolve => { markProbed = resolve; });
@@ -754,22 +750,14 @@ test('up запускает WBLLM и GLM с раздельными портам�
     await waitForChild(harness, 'backend');
     await probed;
     assert.equal(harness.spawns.includes('web'), false);
-    glmOverview.status = 'connected';
+    wbllm.status = 'connected';
     await harness.waitReady();
-    assert.deepEqual(harness.spawns, ['host:local', 'host:wbllm', 'host:glm', 'backend', 'web']);
-    assert.equal(harness.envs.get('host:glm')?.RESPONSES_AHP_PORT, '8094');
+    assert.deepEqual(harness.spawns, ['host:local', 'host:wbllm', 'backend', 'web']);
+    assert.equal(harness.envs.get('host:local')?.AHP_PORT, '8089');
     assert.equal(harness.envs.get('host:wbllm')?.RESPONSES_AHP_PORT, '8093');
   } finally {
     harness.controller.abort(new UpStop('SIGINT'));
     assert.equal(await running, 0);
   }
-  assert.deepEqual(signalsOf(harness, 'host:glm'), ['SIGINT']);
-});
-
-test('up отклоняет запуск настроенного GLM без ключа', async () => {
-  const harness = new Harness();
-  harness.options.hosts = [...hosts, glmHost];
-  assert.equal(await harness.run(), 1);
-  assert.deepEqual(harness.spawns, []);
-  assert.ok(harness.text().includes('GLM_API_KEY'));
+  assert.deepEqual(signalsOf(harness, 'host:wbllm'), ['SIGINT']);
 });

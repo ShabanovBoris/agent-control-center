@@ -121,7 +121,7 @@ export const UP_USAGE = `Использование: npm run up [--supervised] [
 Режим --prod не поддерживается; для production используйте npm run build и npm run server.
 
 Переменные: VSCODE_CLI — только VS Code Stable по стандартному пути (или его bin/code).
-AHP_PROVIDER_ENV_FILE — путь к .local/model-provider.env (ключи WBLLM_API_KEY и GLM_API_KEY для дополнительных хостов).`;
+AHP_PROVIDER_ENV_FILE — путь к .local/model-provider.env (ключ WBLLM_API_KEY для WBLLM).`;
 
 export type UpArgs =
   | { kind: 'help' }

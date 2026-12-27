@@ -44,6 +44,8 @@ import { pathOf } from '../shared/text.js';
 
 /** Детерминированное дерево для e2e; порядок нарочно не отсортирован, чтобы проверять сортировку UI. */
 const MOCK_DIRECTORIES = new Map<string, readonly DirectoryEntry[]>([
+  ['/', [{ name: 'mock', type: 'directory' }]],
+  ['/mock', [{ name: 'workspace', type: 'directory' }]],
   ['/mock/workspace', [
     { name: 'README.md', type: 'file' },
     { name: 'src', type: 'directory' },

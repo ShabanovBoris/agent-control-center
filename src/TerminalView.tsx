@@ -12,8 +12,7 @@ import {
   terminalStateHasCommands, terminalStatusText,
 } from './terminal-session';
 import { DirectoryTree } from './ui/DirectoryTree';
-import { RenameDialog } from './ui/RenameDialog';
-import { TerminalList, type TerminalListEntry } from './ui/TerminalList';
+import { TerminalStatusDot, type TerminalListEntry } from './ui/TerminalList';
 import { Icon } from './ui/Icon';
 import { directoryHistory, rememberDirectory } from './recent-directories';
 import { isAbsoluteHostPath } from './session-config';
@@ -60,34 +59,20 @@ function labelOf(hostId: string, uri: string): string | undefined {
   try { return terminalLabel(window.localStorage, hostId, uri); } catch { return undefined; }
 }
 
-/**
- * Страница `#terminal`: общий список всех своих PTY backend и один активный экран.
- * Набор приходит из overview (backend читает root хоста), поэтому PTY живут до `×`
- * на своей строке, а F5 и возврат на страницу восстанавливают те же сессии.
- */
-export function TerminalView({ hosts, connected, overviewLoaded, onClose }: {
-  hosts: readonly HostOverview[];
-  connected: boolean;
-  overviewLoaded: boolean;
-  onClose(): void;
-}) {
+/** Список в боковой панели и экран терминала разделяют один выбор и один набор PTY. */
+export function useTerminals(hosts: readonly HostOverview[], overviewLoaded: boolean, showTerminal: boolean) {
   // Выбор читается синхронно при монтировании: после F5 он уже в состоянии к первой сводке.
   const [selected, setSelected] = useState(readSelection);
   const [pending, setPending] = useState<ReadonlyMap<string, PendingTerminal>>(() => new Map());
   /** Растёт после записи подписи: localStorage читается заново без общей карты в state. */
-  const [, bumpLabelVersion] = useState(0);
+  const [labelVersion, bumpLabelVersion] = useState(0);
   const refreshLabels = useCallback(() => bumpLabelVersion(version => version + 1), []);
   const [closing, setClosing] = useState<ReadonlySet<string>>(() => new Set());
   /** Строки с `disposeTerminal` в полёте: их `×` заблокирована до ответа хоста. */
   const [closingBusy, setClosingBusy] = useState<ReadonlySet<string>>(() => new Set());
   const [formOpen, setFormOpen] = useState(false);
-  const [dictationSlot, setDictationSlot] = useState<HTMLDivElement | null>(null);
-  const [formHostId, setFormHostId] = useState(() => readForm()?.hostId ?? '');
-  const [formDirectory, setFormDirectory] = useState(() => readForm()?.directory ?? '');
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string>();
   const [renameTarget, setRenameTarget] = useState<{ hostId: string; uri: string; title: string }>();
-  const [recent, setRecent] = useState(() => directoryHistory(window.localStorage, readForm()?.hostId ?? ''));
+  const [lastCwds, setLastCwds] = useState<ReadonlyMap<string, string>>(() => new Map());
 
   /** Overview + только что созданные PTY; закрываемые строки скрыты до обновления root. */
   const entries = useMemo(() => {
@@ -116,12 +101,14 @@ export function TerminalView({ hosts, connected, overviewLoaded, onClose }: {
     return [...map.values()].filter(entry => !closing.has(rowKey(entry.hostId, entry.uri)));
   }, [hosts, pending, closing]);
 
-  const entrySignature = entries.map(entry => rowKey(entry.hostId, entry.uri)).join('\n');
+  // Вне #terminal достаточно сводки. Подписка на вывод мешала бы автоочистке неактивных PTY.
+  const watched = showTerminal ? entries : [];
+  const entrySignature = watched.map(entry => rowKey(entry.hostId, entry.uri)).join('\n');
 
   // Живая команда наблюдаемого PTY. Подписка регистрируется до `useChannels`: действие,
   // пришедшее сразу после снимка, не должно потеряться между watch и монтированием xterm.
   useEffect(() => {
-    const unsubscribe = entries.map(entry => store.subscribeTerminalCommands(entry.hostId, entry.uri, commandLine => {
+    const unsubscribe = watched.map(entry => store.subscribeTerminalCommands(entry.hostId, entry.uri, commandLine => {
       const parsed = terminalCommandLabel(commandLine);
       if (parsed.kind === 'empty') return;
       try {
@@ -153,7 +140,7 @@ export function TerminalView({ hosts, connected, overviewLoaded, onClose }: {
 
   // Все видимые терминалы под наблюдением backend-а: их вывод не теряется при переключении,
   // а вытеснение «старейшего без наблюдателей» не срабатывает, пока страница открыта.
-  const channels = useChannels(entries.map(entry => ({ hostId: entry.hostId, uri: entry.uri })));
+  const channels = useChannels(watched);
 
   // PTY, закрытый на другом устройстве или хостом, исчезает из списка, а не висит мёртвым.
   const rows = entries.filter(entry => channels.get(rowKey(entry.hostId, entry.uri))?.missing !== true);
@@ -197,12 +184,11 @@ export function TerminalView({ hosts, connected, overviewLoaded, onClose }: {
   }, [rows, renameTarget]);
 
   const selectedKey = selected ? rowKey(selected.hostId, selected.uri) : undefined;
-  const activeIndex = rows.findIndex(entry => rowKey(entry.hostId, entry.uri) === selectedKey);
-  const active = activeIndex >= 0 ? rows[activeIndex] : rows[0];
+  // При закрытии учитываем актуальный выбор, даже если его сменили, пока шёл disposeTerminal.
+  const candidates = rows.filter(entry => !closingBusy.has(rowKey(entry.hostId, entry.uri)));
+  const active = rows.find(entry => rowKey(entry.hostId, entry.uri) === selectedKey)
+    ?? candidates.find(entry => entry.hostId === selected?.hostId) ?? candidates[0] ?? rows[0];
   const activeKey = active ? rowKey(active.hostId, active.uri) : undefined;
-  const activeView = activeKey ? channels.get(activeKey) : undefined;
-  const activeState = activeView?.state as TerminalState | undefined;
-
   const rememberSelection = useCallback((hostId: string, uri: string) => {
     try { rememberSelectedTerminal(window.localStorage, hostId, uri); }
     catch (failure) { store.notify(`Выбор терминала не удалось запомнить: ${describeError(failure)}`); }
@@ -212,7 +198,6 @@ export function TerminalView({ hosts, connected, overviewLoaded, onClose }: {
     setSelected({ hostId, uri });
     rememberSelection(hostId, uri);
     setFormOpen(false);
-    setError(undefined);
   }, [rememberSelection]);
 
   /**
@@ -226,37 +211,24 @@ export function TerminalView({ hosts, connected, overviewLoaded, onClose }: {
     select(hostId, uri);
   }, [closing, closingBusy, select]);
 
-  // Первая сводка — точка, после которой можно сверять сохранённый выбор со списком.
-  // До неё эффект молчит: иначе F5 терял бы выбранный URI ещё до прихода overview.
   useEffect(() => {
-    if (!overviewLoaded) return;
-    if (rows.length === 0) {
-      setSelected(undefined);
-      setFormOpen(true);
-      if (!selected) return;
-      try { forgetSelectedTerminal(window.localStorage); } catch { /* приватный режим */ }
+    if (!showTerminal) {
+      setFormOpen(false);
       return;
     }
-    if (selected && rows.some(entry => rowKey(entry.hostId, entry.uri) === rowKey(selected.hostId, selected.uri))) return;
-    const first = rows[0]!;
-    setSelected({ hostId: first.hostId, uri: first.uri });
-    rememberSelection(first.hostId, first.uri);
-    // rows/selected читаются на момент смены набора: эффект не должен срабатывать на клик.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [overviewLoaded, overviewSignature, rememberSelection]);
-
-  // Форма подставляет хост из последней пары, иначе первый подключённый хост.
-  useEffect(() => {
+    // До первой сводки пустой список не означает, что сохранённый PTY исчез.
     if (!overviewLoaded) return;
-    if (formHostId && hosts.some(candidate => candidate.id === formHostId)) return;
-    const saved = readForm();
-    const host = hosts.find(candidate => candidate.id === saved?.hostId)
-      ?? hosts.find(candidate => candidate.status === 'connected')
-      ?? hosts[0];
-    setFormHostId(host?.id ?? '');
-    setFormDirectory(saved && saved.hostId === host?.id ? saved.directory : pathOf(host?.defaultDirectory));
-    setRecent(directoryHistory(window.localStorage, host?.id ?? ''));
-  }, [overviewLoaded, formHostId, hosts]);
+    if (!active) {
+      // Первый PTY из другой вкладки не должен закрыть заполняемую форму.
+      setFormOpen(true);
+      if (!selectedKey) return;
+      setSelected(undefined);
+      try { forgetSelectedTerminal(window.localStorage); } catch { /* приватный режим */ }
+    } else if (activeKey && activeKey !== selectedKey && !closingBusy.has(activeKey)) {
+      setSelected({ hostId: active.hostId, uri: active.uri });
+      rememberSelection(active.hostId, active.uri);
+    }
+  }, [active, activeKey, closingBusy, overviewLoaded, rememberSelection, selectedKey, showTerminal]);
 
   const overviewKeys = useMemo(() => {
     const keys = new Set<string>();
@@ -296,6 +268,146 @@ export function TerminalView({ hosts, connected, overviewLoaded, onClose }: {
     });
   }, [overviewKeys]);
 
+  /**
+   * Закрывает строку, на которой нажали `×`, а не только выбранную. Выбор меняется
+   * лишь если закрыли активный терминал: следующим становится первый терминал того же
+   * хоста, иначе первый в списке. Закрытие неактивной строки оставляет экран как есть.
+   */
+  const closeTerminal = useCallback(async (hostId: string, uri: string) => {
+    const key = rowKey(hostId, uri);
+    if (closingBusy.has(key) || closing.has(key)) return;
+    setClosingBusy(previous => new Set(previous).add(key));
+    try {
+      await store.call({ op: 'disposeTerminal', hostId, terminalUri: uri });
+      // `closing` ставится после успешного ответа: иначе неудачное закрытие
+      // размонтировало бы живой xterm и потеряло бы контекст.
+      setClosing(previous => new Set(previous).add(key));
+      setPending(previous => {
+        if (!previous.has(key)) return previous;
+        const next = new Map(previous);
+        next.delete(key);
+        return next;
+      });
+      store.forgetChannelData(hostId, uri);
+      // Имя закрытого PTY больше не нужно: URI не вернётся под тем же shell.
+      try { if (forgetTerminalLabel(window.localStorage, hostId, uri)) refreshLabels(); }
+      catch { /* приватный режим */ }
+    } catch (failure) {
+      store.notify(`Терминал не закрыт: ${describeError(failure)}`);
+    } finally {
+      // Строка уже скрыта через `closing`; флаг в полёте снимается в любом исходе.
+      setClosingBusy(previous => {
+        if (!previous.has(key)) return previous;
+        const next = new Set(previous);
+        next.delete(key);
+        return next;
+      });
+    }
+  }, [closing, closingBusy, refreshLabels]);
+
+  const labels = useMemo(() => new Map(entries.map(({ hostId, uri }) =>
+    [rowKey(hostId, uri), labelOf(hostId, uri)])), [entries, labelVersion]);
+  const rowDrafts = rows.map(entry => {
+    const key = rowKey(entry.hostId, entry.uri);
+    const state = channels.get(key)?.state as TerminalState | undefined;
+    const lifecycle = state?.lifecycle ?? entry.lifecycle;
+    const folder = terminalCwd(state, entry.directory ?? lastCwds.get(key) ?? '');
+    return {
+      key,
+      hostId: entry.hostId,
+      uri: entry.uri,
+      hostLabel: entry.hostLabel,
+      title: entry.title,
+      folder: normalizeDirectoryPath(folder) ?? '',
+      cwd: folder || undefined,
+      lifecycle,
+    };
+  });
+  // Сохранённое имя при создании и ручное имя важнее title хоста: у реальных хостов это «bash».
+  const rowLabels = terminalRowLabels(rowDrafts, (hostId, uri) => labels.get(rowKey(hostId, uri)));
+  const listItems: TerminalListEntry[] = rowDrafts.map((row, index) => ({ ...row, title: rowLabels[index]! }));
+
+  // В сводке нет cwd. После отписки сохраняем последний путь только для подписи
+  // строки, без записи на диск и без подстановки этого пути в форму нового PTY.
+  useEffect(() => {
+    const next = new Map<string, string>();
+    for (const { key, cwd } of listItems) if (cwd) next.set(key, cwd);
+    if (next.size !== lastCwds.size || listItems.some(item => item.cwd !== lastCwds.get(item.key))) {
+      setLastCwds(next);
+    }
+  }, [listItems, lastCwds]);
+
+  const startRename = useCallback((hostId: string, uri: string) => {
+    const title = labelOf(hostId, uri) || rows.find(entry => entry.hostId === hostId && entry.uri === uri)?.title || 'Терминал';
+    // В редактор идёт имя без различителя « · хвост URI».
+    setRenameTarget({ hostId, uri, title });
+  }, [rows]);
+
+  /** Ручное имя PTY живёт в этом браузере: хост и другие устройства его не видят. */
+  const saveRename = useCallback(async (title: string) => {
+    const target = renameTarget;
+    if (!target) throw new Error('Терминал не выбран');
+    const key = rowKey(target.hostId, target.uri);
+    if (closingBusy.has(key) || closing.has(key)) throw new Error('Терминал закрывается');
+    if (!rows.some(entry => rowKey(entry.hostId, entry.uri) === key)) throw new Error('Терминал уже закрыт');
+    try {
+      rememberManualTerminalLabel(window.localStorage, target.hostId, target.uri, title);
+      refreshLabels();
+    } catch (failure) {
+      throw new Error(`Имя не сохранено в этом браузере: ${describeError(failure)}`);
+    }
+  }, [closing, closingBusy, refreshLabels, renameTarget, rows]);
+
+  const created = useCallback((item: PendingTerminal, activate: boolean) => {
+    const { hostId, uri, title } = item;
+    try {
+      rememberCreatedTerminalLabel(window.localStorage, hostId, uri, title);
+    } catch (failure) { store.notify(`Имя терминала не удалось запомнить: ${describeError(failure)}`); }
+    setPending(previous => new Map(previous).set(rowKey(hostId, uri), item));
+    if (activate) select(hostId, uri);
+  }, [select]);
+
+  return {
+    rows, channels, active, activeKey, formOpen, setFormOpen, created, selectRow,
+    items: listItems, closingBusy, closeTerminal, startRename, renameTarget, saveRename,
+    cancelRename: () => setRenameTarget(undefined),
+  };
+}
+
+export function TerminalView({ terminals, visible, hosts, connected, overviewLoaded, onShowSessions, onClose }: {
+  terminals: ReturnType<typeof useTerminals>;
+  visible: boolean;
+  hosts: readonly HostOverview[];
+  connected: boolean;
+  overviewLoaded: boolean;
+  onShowSessions(): void;
+  onClose(): void;
+}) {
+  const { rows, channels, active, activeKey, formOpen, setFormOpen, created, closingBusy, renameTarget } = terminals;
+  const activeTitle = terminals.items.find(item => item.key === activeKey)?.title;
+  const activeView = activeKey ? channels.get(activeKey) : undefined;
+  const activeState = activeView?.state as TerminalState | undefined;
+
+  const [dictationSlot, setDictationSlot] = useState<HTMLDivElement | null>(null);
+  const [formHostId, setFormHostId] = useState(() => readForm()?.hostId ?? '');
+  const [formDirectory, setFormDirectory] = useState(() => readForm()?.directory ?? '');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string>();
+  const [recent, setRecent] = useState(() => directoryHistory(window.localStorage, readForm()?.hostId ?? ''));
+
+  // Форма подставляет хост из последней пары, иначе первый подключённый хост.
+  useEffect(() => {
+    if (!overviewLoaded) return;
+    if (formHostId && hosts.some(candidate => candidate.id === formHostId)) return;
+    const saved = readForm();
+    const host = hosts.find(candidate => candidate.id === saved?.hostId)
+      ?? hosts.find(candidate => candidate.status === 'connected')
+      ?? hosts[0];
+    setFormHostId(host?.id ?? '');
+    setFormDirectory(saved && saved.hostId === host?.id ? saved.directory : pathOf(host?.defaultDirectory));
+    setRecent(directoryHistory(window.localStorage, host?.id ?? ''));
+  }, [overviewLoaded, formHostId, hosts]);
+
   const openForm = useCallback(() => {
     setError(undefined);
     setFormOpen(true);
@@ -307,7 +419,7 @@ export function TerminalView({ hosts, connected, overviewLoaded, onClose }: {
   }, [active, channels]);
 
   /** Форма всегда создаёт новый PTY: старый по паре «хост+папка» не подхватывается. */
-  const open = useCallback(async () => {
+  const open = useCallback(async (form: HTMLFormElement) => {
     if (busy) return;
     const host = hosts.find(candidate => candidate.id === formHostId);
     if (!connected || host?.status !== 'connected') {
@@ -344,76 +456,15 @@ export function TerminalView({ hosts, connected, overviewLoaded, onClose }: {
         directory,
         title,
       });
-      try {
-        rememberCreatedTerminalLabel(window.localStorage, formHostId, terminalUri, title);
-        refreshLabels();
-      } catch (failure) { store.notify(`Имя терминала не удалось запомнить: ${describeError(failure)}`); }
-      setPending(previous => new Map(previous).set(rowKey(formHostId, terminalUri), {
-        hostId: formHostId, uri: terminalUri, title, directory,
-      }));
-      select(formHostId, terminalUri);
+      // Если уже выбрали другую строку или ушли в чат, добавляем PTY без переключения.
+      created({ hostId: formHostId, uri: terminalUri, title, directory }, form.isConnected);
     } catch (failure) {
-      setError(describeError(failure));
+      if (form.isConnected) setError(describeError(failure));
+      else store.notify(`Терминал не открыт: ${describeError(failure)}`);
     } finally {
       setBusy(false);
     }
-  }, [busy, channels, connected, formDirectory, formHostId, hosts, refreshLabels, rows, select]);
-
-  /**
-   * Закрывает строку, на которой нажали `×`, а не только выбранную. Выбор меняется
-   * лишь если закрыли активный терминал: следующим становится первый терминал того же
-   * хоста, иначе первый в списке. Закрытие неактивной строки оставляет экран как есть.
-   */
-  const closeTerminal = useCallback(async (hostId: string, uri: string) => {
-    const key = rowKey(hostId, uri);
-    if (closingBusy.has(key) || closing.has(key)) return;
-    const wasActive = activeKey === key;
-    setClosingBusy(previous => new Set(previous).add(key));
-    try {
-      await store.call({ op: 'disposeTerminal', hostId, terminalUri: uri });
-      // `closing` ставится после успешного ответа: иначе неудачное закрытие
-      // размонтировало бы живой xterm и потеряло бы контекст.
-      setClosing(previous => new Set(previous).add(key));
-      setPending(previous => {
-        if (!previous.has(key)) return previous;
-        const next = new Map(previous);
-        next.delete(key);
-        return next;
-      });
-      store.forgetChannelData(hostId, uri);
-      // Имя закрытого PTY больше не нужно: URI не вернётся под тем же shell.
-      try { if (forgetTerminalLabel(window.localStorage, hostId, uri)) refreshLabels(); }
-      catch { /* приватный режим */ }
-      if (!wasActive) return;
-      const remaining = rows.filter(entry => rowKey(entry.hostId, entry.uri) !== key);
-      // Закрываемые прямо сейчас строки не годятся в преемники: иначе выбор перескочил бы
-      // на терминал, который исчезнет следующим кадром overview.
-      const candidates = remaining.filter(entry => {
-        const entryKey = rowKey(entry.hostId, entry.uri);
-        return !closing.has(entryKey) && !closingBusy.has(entryKey);
-      });
-      const next = candidates.find(entry => entry.hostId === hostId) ?? candidates[0];
-      if (next) {
-        select(next.hostId, next.uri);
-      } else if (remaining.length === 0) {
-        setSelected(undefined);
-        setFormOpen(true);
-        try { forgetSelectedTerminal(window.localStorage); } catch { /* приватный режим */ }
-      }
-      // Иначе все оставшиеся строки закрываются в этот момент: выбор оставляем как есть,
-      // его переставит эффект сверки с overview, когда набор устоится.
-    } catch (failure) {
-      store.notify(`Терминал не закрыт: ${describeError(failure)}`);
-    } finally {
-      // Строка уже скрыта через `closing`; флаг в полёте снимается в любом исходе.
-      setClosingBusy(previous => {
-        if (!previous.has(key)) return previous;
-        const next = new Set(previous);
-        next.delete(key);
-        return next;
-      });
-    }
-  }, [activeKey, closing, closingBusy, refreshLabels, rows, select]);
+  }, [busy, channels, connected, formDirectory, formHostId, hosts, created, rows]);
 
   const changeHost = (nextId: string) => {
     setFormHostId(nextId);
@@ -423,60 +474,19 @@ export function TerminalView({ hosts, connected, overviewLoaded, onClose }: {
   };
 
   const lifecycle = activeState?.lifecycle ?? active?.lifecycle;
-  const running = lifecycle?.status === 'running';
   const cwd = terminalCwd(activeState, active?.directory ?? '');
   const waitingOverview = !overviewLoaded && connected;
   const showForm = formOpen || rows.length === 0;
-  const rowDrafts = rows.map(entry => {
-    const key = rowKey(entry.hostId, entry.uri);
-    const view = channels.get(key);
-    const state = view?.state as TerminalState | undefined;
-    const folder = terminalCwd(state, entry.directory ?? '');
-    return {
-      key,
-      hostId: entry.hostId,
-      uri: entry.uri,
-      hostLabel: entry.hostLabel,
-      title: entry.title,
-      folder: normalizeDirectoryPath(folder) ?? '',
-      cwd: folder || undefined,
-      status: terminalStatusText(state?.lifecycle ?? entry.lifecycle),
-    };
-  });
-  // Сохранённое имя при создании и ручное имя важнее title хоста: у реальных хостов это «bash».
-  const rowLabels = terminalRowLabels(rowDrafts, labelOf);
-  const listItems: TerminalListEntry[] = rowDrafts.map(({ key, hostId, uri, hostLabel, cwd, status }, index) => ({
-    key, hostId, uri, hostLabel, cwd, status, title: rowLabels[index]!,
-  }));
-
-  const startRename = useCallback((hostId: string, uri: string) => {
-    const title = labelOf(hostId, uri) || rows.find(entry => entry.hostId === hostId && entry.uri === uri)?.title || 'Терминал';
-    // В редактор идёт имя без различителя « · хвост URI».
-    setRenameTarget({ hostId, uri, title });
-  }, [rows]);
-
-  /** Ручное имя PTY живёт в этом браузере: хост и другие устройства его не видят. */
-  const saveRename = useCallback(async (title: string) => {
-    const target = renameTarget;
-    if (!target) throw new Error('Терминал не выбран');
-    const key = rowKey(target.hostId, target.uri);
-    if (closingBusy.has(key) || closing.has(key)) throw new Error('Терминал закрывается');
-    if (!rows.some(entry => rowKey(entry.hostId, entry.uri) === key)) throw new Error('Терминал уже закрыт');
-    try {
-      rememberManualTerminalLabel(window.localStorage, target.hostId, target.uri, title);
-      refreshLabels();
-    } catch (failure) {
-      throw new Error(`Имя не сохранено в этом браузере: ${describeError(failure)}`);
-    }
-  }, [closing, closingBusy, refreshLabels, renameTarget, rows]);
-
   const formAvailable = connected && hosts.find(candidate => candidate.id === formHostId)?.status === 'connected';
 
   return (
     <div className="terminal-page">
       <header className="terminal-header">
-        <button className="mobile-back icon-button" aria-label="К списку сессий" aria-controls="sidebar" onClick={onClose}><Icon name="back" size={22} /></button>
-        <h2>Терминал</h2>
+        <button className="mobile-back icon-button" aria-label="К списку сессий" aria-controls="sidebar" onClick={onShowSessions}><Icon name="back" size={22} /></button>
+        <h2 aria-label="Терминал">
+          <span>Терминал</span>
+          {activeTitle && !showForm && <span className="terminal-active-title" title={activeTitle}>{activeTitle}</span>}
+        </h2>
         <div className="terminal-actions">
           <div className="dictation-slot" ref={setDictationSlot} />
           {!waitingOverview && !showForm && (
@@ -485,7 +495,8 @@ export function TerminalView({ hosts, connected, overviewLoaded, onClose }: {
               <span>Новый терминал</span>
             </button>
           )}
-          <button type="button" className="icon-button" aria-label="Закрыть" title="Закрыть" onClick={onClose}><Icon name="close" /></button>
+          <button type="button" className="icon-button" aria-label="Скрыть терминал"
+            title="Скрыть терминал без завершения процесса" onClick={onClose}><Icon name="minimize" /></button>
         </div>
       </header>
 
@@ -493,28 +504,18 @@ export function TerminalView({ hosts, connected, overviewLoaded, onClose }: {
         <p className="terminal-placeholder" role="status">Загружаем список терминалов…</p>
       ) : (
         <>
-          {active && (
+          {!showForm && active && (
             <div className="terminal-status" aria-live="polite">
-              <span className={running ? 'dot dot-connected' : 'dot dot-disconnected'} aria-hidden />
+              <TerminalStatusDot lifecycle={lifecycle} />
               <strong>{active.hostLabel}</strong>
               <code className="terminal-cwd" title={cwd}>{cwd}</code>
               <span className="muted">{terminalStatusText(lifecycle)}</span>
-              {activeState?.rows && activeState.cols ? <span className="muted">{activeState.cols}×{activeState.rows}</span> : null}
+              {activeState?.rows && activeState.cols ? <span className="muted terminal-size">{activeState.cols}×{activeState.rows}</span> : null}
             </div>
           )}
-          {activeView?.error && <p className="error-text" role="alert">{activeView.error}</p>}
-          {listItems.length > 0 && (
-            <TerminalList
-              items={listItems}
-              activeKey={activeKey}
-              onSelect={selectRow}
-              onClose={(hostId, uri) => void closeTerminal(hostId, uri)}
-              onRename={startRename}
-              closeInFlight={closingBusy}
-            />
-          )}
+          {!showForm && activeView?.error && <p className="error-text" role="alert">{activeView.error}</p>}
           <div className="terminal-stage">
-            <div className="terminal-stack" inert={showForm}>
+            <div className="terminal-stack" inert={showForm || !visible}>
               {rows.map(entry => {
                 const key = rowKey(entry.hostId, entry.uri);
                 const view = channels.get(key);
@@ -529,8 +530,8 @@ export function TerminalView({ hosts, connected, overviewLoaded, onClose }: {
                           uri={entry.uri}
                           state={state}
                           epoch={view?.epoch}
-                          active={paneActive}
-                          dictationSlot={paneActive && !showForm && !renameTarget && !view?.error && !closingBusy.has(key)
+                          active={paneActive && visible && !showForm}
+                          dictationSlot={!renameTarget && !view?.error && !closingBusy.has(key)
                             && hosts.some(host => host.id === entry.hostId && host.status === 'connected' && !host.restarting)
                             ? dictationSlot : null}
                           // Resize нужен и скрытым панелям, поэтому interactive — только про ввод.
@@ -546,7 +547,7 @@ export function TerminalView({ hosts, connected, overviewLoaded, onClose }: {
               })}
             </div>
             {showForm && (
-              <form className="terminal-form terminal-form-overlay" onSubmit={event => { event.preventDefault(); void open(); }}>
+              <form className="terminal-form terminal-form-overlay" onSubmit={event => { event.preventDefault(); void open(event.currentTarget); }}>
                 <h3><Icon name="terminal" size={22} />Новый терминал</h3>
                 <label>
                   Хост
@@ -607,15 +608,6 @@ export function TerminalView({ hosts, connected, overviewLoaded, onClose }: {
             )}
           </div>
         </>
-      )}
-      {renameTarget && (
-        <RenameDialog
-          heading="Переименовать терминал"
-          initialTitle={renameTarget.title}
-          fieldLabel="Название терминала"
-          onSave={saveRename}
-          onClose={() => setRenameTarget(undefined)}
-        />
       )}
     </div>
   );

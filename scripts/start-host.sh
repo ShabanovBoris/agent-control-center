@@ -8,7 +8,7 @@ cd "$(dirname "$0")/.."
 # Панель — xterm.js с 256 цветами и truecolor, а CI/agent-раннеры выставляют NO_COLOR,
 # CLICOLOR, CLICOLOR_FORCE, FORCE_COLOR, CI и TERM=dumb — с ними lipgloss/termenv
 # и Node-TUI выбирают Ascii/NoColor и перестают подсвечивать выбранный пункт.
-# Список и значения синхронизированы с server/terminal-env.ts (wbllm/glm-лаунчер).
+# Список и значения синхронизированы с server/terminal-env.ts (wbllm-лаунчер).
 unset NO_COLOR CLICOLOR CLICOLOR_FORCE FORCE_COLOR CI
 export TERM=xterm-256color
 export COLORTERM=truecolor

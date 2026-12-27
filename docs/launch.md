@@ -10,13 +10,12 @@
 | --- | --: | --- |
 | `local` — «ChatGPT · Codex» | 8089 | основной хост: Codex с входом ChatGPT |
 | `wbllm` — «WBLLM · Codex» | 8093 | хост WBLLM через Responses API |
-| `glm` — «GLM · Codex» | 8094 | хост GLM через Responses API |
 | backend | 8090 | `ws://127.0.0.1:8090/ws`, подключается к хостам |
 | основная панель | 5173 | Vite, `http://127.0.0.1:5173` |
 | панель для телефона | 8092 | только при `.local/phone-access.json` и собранной панели (`npm run build`) |
 | резервная панель | 5174 | запускается отдельно: `npm start --prefix debug-ui` |
 
-`npm run up` в обоих режимах поднимает три хоста, backend и основную панель. На всех трёх хостах
+`npm run up` в обоих режимах поднимает два хоста, backend и основную панель. На обоих хостах
 включён только Codex. Резервная панель подключается к хостам напрямую, минуя backend; перед первым
 запуском выполните `npm ci --prefix debug-ui`.
 
@@ -38,8 +37,8 @@
 ## Первый запуск
 
 1. `npm install`.
-2. Ключи WBLLM и GLM: создайте `.local/model-provider.env` по образцу
-   `model-provider.env.example`, заполните `WBLLM_API_KEY` и `GLM_API_KEY`, выставите файлу
+2. Для WBLLM создайте `.local/model-provider.env` по образцу
+   `model-provider.env.example`, заполните `WBLLM_API_KEY`, выставите файлу
    права 600.
 3. VS Code Stable по стандартному пути (`/Applications/Visual Studio Code.app`). Для основного
    хоста на машине должен быть выполнен вход Codex в ChatGPT (`codex login`).
@@ -62,7 +61,7 @@
 npm run up
 ```
 
-Хосты поднимаются по очереди (`local`, `wbllm`, `glm`), затем backend и панель. Для полного
+Хосты поднимаются по очереди (`local`, `wbllm`), затем backend и панель. Для полного
 перезапуска нажмите Ctrl+C, дождитесь строки «Стенд остановлен» и повторите `npm run up`.
 
 Повторный `npm run up` на полностью запущенном стенде ничего не запускает и возвращает 0 —
@@ -167,7 +166,6 @@ launchd не наследует окружение терминала: служ�
 | --- | --- |
 | `npm run host` | хост `local`, `ws://127.0.0.1:8089` |
 | `npm run host:wbllm` | хост `wbllm`, `ws://127.0.0.1:8093` |
-| `npm run host:glm` | хост `glm`, `ws://127.0.0.1:8094` |
 | `npm run server` | backend, `127.0.0.1:8090` |
 | `npm run web` | основная панель |
 | `npm start --prefix debug-ui` | резервная панель, `http://127.0.0.1:5174` |
@@ -181,7 +179,7 @@ launchd не наследует окружение терминала: служ�
 
 ```bash
 npm run autostart:status
-lsof -nP -iTCP:8089,8090,8092,8093,8094,5173 -sTCP:LISTEN
+lsof -nP -iTCP:8089,8090,8092,8093,5173 -sTCP:LISTEN
 ```
 
 `autostart:status` работает и без установленного автозапуска: показывает plist и job, затем
@@ -191,7 +189,7 @@ lsof -nP -iTCP:8089,8090,8092,8093,8094,5173 -sTCP:LISTEN
 
 | Что | Где |
 | --- | --- |
-| Хосты | `.local/host.log`, `.local/wbllm-host.log`, `.local/glm-host.log` — когда хосты запущены с `--log` (`npm run up`, `restart:services`, launchd) |
+| Хосты | `.local/host.log`, `.local/wbllm-host.log` — когда хосты запущены с `--log` (`npm run up`, `restart:services`, launchd) |
 | backend и панель под ручным `up` | терминал, с префиксами `[backend]` и `[web]` |
 | Всё под launchd | `.local/up.log` с метками времени |
 | Хвост журнала хоста в панели | страница «Диагностика» (`#health`) |

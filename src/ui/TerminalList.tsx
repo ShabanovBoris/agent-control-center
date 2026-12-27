@@ -1,24 +1,25 @@
+import { useEffect, useRef } from 'react';
+import type { TerminalState } from '../../shared/protocol';
+import { terminalStatusText } from '../terminal-session';
 import { Icon } from './Icon';
 
-// Общий список открытых терминалов страницы `#terminal`.
-//
-// Строка — это сессия PTY, а не папка: в одной папке можно держать несколько
-// терминалов. Выбранная строка обведена чёрным (border-color), остальные —
-// прозрачной рамкой той же толщины, чтобы список не дёргался при выборе.
-//
-// Закрытие живёт на самой строке: кнопка `×` — сосед кнопки выбора внутри `li`,
-// положена поверх её правого края. Вложить её в `.terminal-row` нельзя: строка уже
-// `<button>`, а вложенная кнопка невалидна и ломает клики с фокусом.
 export interface TerminalListEntry {
   key: string;
   hostId: string;
   uri: string;
   title: string;
   hostLabel: string;
-  /** Фактический cwd из состояния канала; у только что созданного PTY — запрошенная папка. */
+  /** Последняя известная папка. В сводке хоста нет cwd. */
   cwd?: string;
-  /** «выполняется» или «завершён · код N». */
-  status: string;
+  lifecycle?: TerminalState['lifecycle'];
+}
+
+export function TerminalStatusDot({ lifecycle }: { lifecycle?: TerminalState['lifecycle'] }) {
+  let color = 'dot';
+  if (!lifecycle) color += ' dot-connecting';
+  else if (lifecycle.status === 'running') color += ' dot-connected';
+  else if (lifecycle.exitCode) color += ' dot-failed';
+  return <span className={color} title={terminalStatusText(lifecycle)} aria-hidden />;
 }
 
 export function TerminalList({ items, activeKey, onSelect, onClose, onRename, closeInFlight }: {
@@ -30,40 +31,58 @@ export function TerminalList({ items, activeKey, onSelect, onClose, onRename, cl
   /** Строки с запросом `disposeTerminal` в полёте: их действия недоступны до ответа. */
   closeInFlight: ReadonlySet<string>;
 }) {
+  const current = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    current.current?.scrollIntoView({ block: 'nearest' });
+  }, [activeKey]);
+
   return (
-    <ul className="terminal-list" aria-label="Открытые терминалы">
-      {items.map(item => (
-        <li key={item.key}>
-          <button
-            type="button"
-            className="terminal-row"
-            aria-current={item.key === activeKey ? 'true' : undefined}
-            onClick={() => onSelect(item.hostId, item.uri)}
-          >
-            <span className="terminal-row-title" title={item.title}>{item.title}</span>
-            <span className="terminal-row-meta">
-              <span className="terminal-row-host">{item.hostLabel}</span>
-              {item.cwd && <code className="terminal-row-cwd" title={item.cwd}>{item.cwd}</code>}
-              <span className="terminal-row-status">{item.status}</span>
-            </span>
-          </button>
-          <button
-            type="button"
-            className="terminal-row-rename"
-            aria-label={`Переименовать терминал «${item.title}»`}
-            title="Переименовать"
-            disabled={closeInFlight.has(item.key)}
-            onClick={() => onRename(item.hostId, item.uri)}
-          ><Icon name="edit" size={16} /></button>
-          <button
-            type="button"
-            className="terminal-row-close"
-            aria-label={`Закрыть терминал «${item.title}»`}
-            disabled={closeInFlight.has(item.key)}
-            onClick={() => onClose(item.hostId, item.uri)}
-          ><Icon name="close" /></button>
-        </li>
-      ))}
-    </ul>
+    <section className="terminal-group" aria-label="Открытые терминалы">
+      <h2>Терминалы <span>{items.length}</span></h2>
+      <ul className="terminal-list">
+        {items.map(item => (
+          <li key={item.key}>
+            <button
+              type="button"
+              className="terminal-row"
+              ref={item.key === activeKey ? current : undefined}
+              aria-current={item.key === activeKey ? 'true' : undefined}
+              disabled={closeInFlight.has(item.key)}
+              onClick={() => onSelect(item.hostId, item.uri)}
+            >
+              <span className="terminal-row-heading">
+                <Icon name="terminal" size={16} />
+                <span className="terminal-row-title" title={item.title}>{item.title}</span>
+              </span>
+              <span className="terminal-row-meta">
+                <TerminalStatusDot lifecycle={item.lifecycle} />
+                <span className="terminal-row-host" title={item.hostLabel}>{item.hostLabel}</span>
+                {item.cwd && <code className="terminal-row-cwd" title={item.cwd}><bdi>{item.cwd}</bdi></code>}
+                {item.lifecycle?.status !== 'exited' && <span className="visually-hidden">{terminalStatusText(item.lifecycle)}</span>}
+              </span>
+              {item.lifecycle?.status === 'exited' && (
+                <span className="terminal-row-status">{terminalStatusText(item.lifecycle)}</span>
+              )}
+            </button>
+            <button
+              type="button"
+              className="terminal-row-rename"
+              aria-label={`Переименовать терминал «${item.title}»`}
+              title="Переименовать"
+              disabled={closeInFlight.has(item.key)}
+              onClick={() => onRename(item.hostId, item.uri)}
+            ><Icon name="edit" size={16} /></button>
+            <button
+              type="button"
+              className="terminal-row-close"
+              aria-label={`Закрыть терминал «${item.title}»`}
+              title={item.lifecycle?.status === 'exited' ? 'Убрать завершённый терминал' : 'Завершить терминал'}
+              disabled={closeInFlight.has(item.key)}
+              onClick={() => onClose(item.hostId, item.uri)}
+            ><Icon name="close" /></button>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }

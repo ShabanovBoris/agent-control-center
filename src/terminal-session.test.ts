@@ -187,14 +187,14 @@ test('адресные записи не перетирают соседние P
   const store = storage();
   rememberCreatedTerminalLabel(store, 'mac', TERMINAL, 'workspace');
   rememberCreatedTerminalLabel(store, 'mac', TERMINAL_TWO, 'workspace 2');
-  rememberCreatedTerminalLabel(store, 'glm', TERMINAL, 'workspace');
+  rememberCreatedTerminalLabel(store, 'remote', TERMINAL, 'workspace');
 
   assert.equal(rememberAutoTerminalLabel(store, 'mac', TERMINAL, 'echo one'), true);
-  rememberManualTerminalLabel(store, 'glm', TERMINAL, 'удалённый');
+  rememberManualTerminalLabel(store, 'remote', TERMINAL, 'удалённый');
 
   assert.equal(terminalLabel(store, 'mac', TERMINAL), 'echo one');
   assert.equal(terminalLabel(store, 'mac', TERMINAL_TWO), 'workspace 2');
-  assert.equal(terminalLabel(store, 'glm', TERMINAL), 'удалённый');
+  assert.equal(terminalLabel(store, 'remote', TERMINAL), 'удалённый');
   assert.deepEqual(terminalLabelBase(store, 'mac', TERMINAL_TWO), { kind: 'created', title: 'workspace 2' });
 });
 
@@ -263,7 +263,7 @@ test('одинаковые подписи различимы хвостом URI,
   // Разные хосты с одинаковым именем не считаются одной строкой.
   assert.deepEqual(terminalRowLabels([
     { hostId: 'mac', uri: 'ahp-terminal:/a', title: 'bash' },
-    { hostId: 'glm', uri: 'ahp-terminal:/b', title: 'bash' },
+    { hostId: 'remote', uri: 'ahp-terminal:/b', title: 'bash' },
   ], () => undefined), ['bash', 'bash']);
 
   // Одинаковое имя папки у терминалов из разных папок различает cwd — хвост URI не нужен.

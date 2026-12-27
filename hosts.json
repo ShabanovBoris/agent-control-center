@@ -3,7 +3,6 @@
   "agents": ["codex"],
   "hosts": [
     { "id": "local", "label": "ChatGPT · Codex", "url": "ws://127.0.0.1:8089", "tokenFile": ".local/host-token", "localFilesystem": true },
-    { "id": "wbllm", "label": "WBLLM · Codex", "url": "ws://127.0.0.1:8093", "tokenFile": ".local/wbllm-host-token", "localFilesystem": true },
-    { "id": "glm", "label": "GLM · Codex", "url": "ws://127.0.0.1:8094", "tokenFile": ".local/glm-host-token", "localFilesystem": true }
+    { "id": "wbllm", "label": "WBLLM · Codex", "url": "ws://127.0.0.1:8093", "tokenFile": ".local/wbllm-host-token", "localFilesystem": true }
   ]
 }

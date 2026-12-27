@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { ensureHostConnected } from './support/app';
+import { createSession, ensureHostConnected, openSession } from './support/app';
 import { expect, test } from './support/fixtures';
 
 /** Панель выбранного терминала: скрытые панели остаются в DOM, но невидимы. */
@@ -93,11 +93,12 @@ test('терминал на mock: открыть, выполнить коман�
 
   await typeInTerminal(app, 'exit 7');
   await expect(app.locator('.terminal-status')).toContainText('завершён · код 7');
+  await expect(app.locator('.terminal-row-close')).toHaveAttribute('title', 'Убрать завершённый терминал');
   // Вывод, набранный до выхода, остаётся на экране: статус не стирает историю.
   expect(await screenText(app)).toContain('hello');
 });
 
-test('F5 и возврат на страницу подхватывают тот же shell, «Закрыть» убирает его', async ({ app }) => {
+test('F5 и скрытие сохраняют тот же shell, закрытие на строке завершает его', async ({ app }) => {
   await openTerminal(app);
   await app.getByRole('button', { name: 'Открыть терминал' }).click();
   await expect(app.locator('.terminal-status')).toContainText('выполняется');
@@ -105,7 +106,8 @@ test('F5 и возврат на страницу подхватывают тот
   await expect.poll(() => screenText(app)).toContain('marker-42');
 
   // Уход со страницы не убивает PTY: возврат через кнопку подхватывает ту же сессию терминала.
-  await app.getByRole('button', { name: 'Закрыть', exact: true }).click();
+  await app.getByRole('button', { name: 'Скрыть терминал' }).click();
+  await expect(app.locator('.terminal-row-close')).toHaveAttribute('title', 'Завершить терминал');
   await openTerminal(app);
   await expect.poll(() => screenText(app)).toContain('marker-42');
 
@@ -188,6 +190,9 @@ test('телефон 390×844: терминал без горизонтальн�
   expect(overflow.height).toBeLessThanOrEqual(overflow.keyboard + 1);
 
   // Обе кнопки живут на самой строке: не вылезают за её край, не перекрываются и нажимаемы.
+  await app.getByRole('button', { name: 'К списку сессий' }).click();
+  await expect(app.locator('.session-list .terminal-row')).toBeVisible();
+  await expect(activePane(app)).toBeHidden();
   const actions = await app.locator('.terminal-list > li').first().evaluate(item => {
     const row = item.querySelector('.terminal-row')!.getBoundingClientRect();
     const measure = (selector: string) => {
@@ -208,6 +213,99 @@ test('телефон 390×844: терминал без горизонтальн�
     expect(button.height, `${name} слишком низкая для пальца`).toBeGreaterThanOrEqual(24);
   }
   expect(actions.rename.right, 'кнопки перекрываются').toBeLessThanOrEqual(actions.close.left);
+  await app.getByRole('button', { name: 'К терминалу' }).click();
+  await expect.poll(() => screenText(app)).toContain('xxxx');
+});
+
+test('терминалы доступны в общем списке рядом с чатами и не занимают место над экраном', async ({ app }) => {
+  const chat = await createSession(app);
+  const all = app.getByRole('button', { name: /^Все\s*\d+/ });
+  const count = async () => Number(await all.locator('.counter-value').innerText());
+  const before = await count();
+  await app.getByRole('button', { name: /^Архив/ }).click();
+  await openTerminal(app);
+  await expect(all).toHaveAttribute('aria-pressed', 'true');
+  await app.getByRole('button', { name: 'Открыть терминал' }).click();
+  await expect(app.locator('.session-list .terminal-row')).toHaveCount(1);
+  await expect(app.locator('.detail .terminal-list')).toHaveCount(0);
+  await expect.poll(count).toBe(before + 1);
+  await typeInTerminal(app, 'echo sidebar');
+  await expect(terminalRow(app, 'echo sidebar')).toBeVisible();
+  const screenHeight = () => activePane(app).locator('.terminal-screen').evaluate(element => element.clientHeight);
+  const firstHeight = await screenHeight();
+  await app.getByRole('button', { name: 'Новый терминал' }).click();
+  await app.getByRole('button', { name: 'Открыть терминал' }).click();
+  await expect(app.locator('.session-list .terminal-row')).toHaveCount(2);
+  await expect.poll(count).toBe(before + 2);
+  await expect.poll(screenHeight).toBe(firstHeight);
+
+  await openSession(app, chat);
+  await expect(app.locator('.terminal-row[aria-current]')).toHaveCount(0);
+  await expect(app.locator('.terminal-pane')).toHaveCount(0);
+  await expect(terminalRow(app, 'echo sidebar').locator('.terminal-row-cwd')).toHaveText('/mock/workspace');
+  await renameTerminal(app, 'echo sidebar', 'Из списка');
+  await terminalRowClose(app, 'workspace').click();
+  await expect.poll(count).toBe(before + 1);
+  await expect(app.locator('.session-head h2')).toHaveText(chat);
+  for (const name of [/^В работе/, /^Ждут ответа/, /^Архив/]) {
+    await app.getByRole('button', { name }).click();
+    await expect(app.locator('.terminal-row')).toHaveCount(0);
+  }
+  await all.click();
+  await terminalRow(app, 'Из списка').click();
+  await expect(app.locator('.terminal-active-title')).toHaveText('Из списка');
+  await expect.poll(() => screenText(app)).toContain('sidebar');
+  await expect(app.locator('.session-open[aria-current="true"]')).toHaveCount(0);
+});
+
+test('запоздавшее создание и закрытие терминала не перехватывают новый выбор в списке', async ({ app }) => {
+  let hold: 'createTerminal' | 'disposeTerminal' | undefined;
+  let resume: (() => void) | undefined;
+  await app.routeWebSocket('**/ws', socket => {
+    const server = socket.connectToServer();
+    socket.onMessage(raw => {
+      if (hold && JSON.parse(String(raw)).call?.op === hold) {
+        hold = undefined;
+        resume = () => server.send(raw);
+        return;
+      }
+      server.send(raw);
+    });
+  });
+  await app.reload();
+  await ensureHostConnected(app);
+  const submit = app.getByRole('button', { name: 'Открыть терминал' });
+  const add = app.getByRole('button', { name: 'Новый терминал' });
+  await submit.click();
+  await expect(terminalRow(app, 'workspace')).toHaveAttribute('aria-current', 'true');
+  await add.click();
+  await app.getByRole('button', { name: 'Дерево папок' }).click();
+  await app.getByRole('button', { name: 'src', exact: true }).click();
+  await app.getByRole('button', { name: 'Выбрать «src»' }).click();
+  await expect(app.locator('#terminal-directory')).toHaveValue('/mock/workspace/src');
+  hold = 'createTerminal';
+  await submit.click();
+  await expect.poll(() => !!resume).toBe(true);
+  await terminalRow(app, 'workspace').click();
+  await expect(add).toBeVisible();
+  resume!();
+  resume = undefined;
+  await expect(terminalRow(app, 'src')).toBeVisible();
+  await expect(terminalRow(app, 'workspace')).toHaveAttribute('aria-current', 'true');
+
+  await add.click();
+  await app.locator('#terminal-directory').fill('/mock/workspace/docs');
+  await submit.click();
+  await expect(terminalRow(app, 'docs')).toHaveAttribute('aria-current', 'true');
+  hold = 'disposeTerminal';
+  await terminalRowClose(app, 'docs').click();
+  await expect(terminalRow(app, 'docs')).toBeDisabled();
+  await expect.poll(() => !!resume).toBe(true);
+  await terminalRow(app, 'src').click();
+  resume!();
+  await expect(terminalRow(app, 'docs')).toHaveCount(0);
+  await expect(terminalRow(app, 'src')).toHaveAttribute('aria-current', 'true');
+  await expect(app.locator('.terminal-active-title')).toHaveText('src');
 });
 
 test('два терминала: переключение без закрытия, чёрная обводка, F5 и закрытие одного', async ({ app }) => {
@@ -258,7 +356,7 @@ test('два терминала: переключение без закрыти�
   await expect.poll(() => screenText(app)).toContain('marker-two');
 
   // Уход со страницы и F5 восстанавливают набор и выбранный терминал.
-  await app.getByRole('button', { name: 'Закрыть', exact: true }).click();
+  await app.getByRole('button', { name: 'Скрыть терминал' }).click();
   await openTerminal(app);
   await expect(app.locator('.terminal-row')).toHaveCount(2);
   await expect(terminalRow(app, 'echo marker-two')).toHaveAttribute('aria-current', 'true');
@@ -291,9 +389,11 @@ test('два терминала: переключение без закрыти�
 
   // Закрытие выбранного кнопкой на его строке не убивает второй: остаётся workspace
   // с прежним выводом и принимает новые команды.
+  await app.getByRole('button', { name: 'К списку сессий' }).click();
   await terminalRowClose(app, 'echo marker-two').click();
   await expect(app.locator('.terminal-row')).toHaveCount(1);
   await expect(terminalRow(app, 'echo marker-one')).toHaveAttribute('aria-current', 'true');
+  await terminalRow(app, 'echo marker-one').click();
   await expect(app.locator('.terminal-status .terminal-cwd')).toHaveText('/mock/workspace');
   await expect.poll(() => screenText(app)).toContain('marker-one');
   // Вторая команда не меняет автоимя, но shell продолжает работать.
@@ -301,8 +401,10 @@ test('два терминала: переключение без закрыти�
   await expect.poll(() => screenText(app)).toContain('still-alive');
   await expect(terminalRow(app, 'echo marker-one')).toHaveCount(1);
 
+  await app.getByRole('button', { name: 'К списку сессий' }).click();
   await terminalRowClose(app, 'echo marker-one').click();
   await expect(app.locator('.terminal-row')).toHaveCount(0);
+  await app.getByRole('button', { name: 'К терминалу' }).click();
   await expect(app.getByRole('button', { name: 'Открыть терминал' })).toBeVisible();
 });
 
@@ -501,6 +603,25 @@ test('секрет в первой команде не попадает в по�
   // Ручное имя удаляет старый авто-текст: секрет больше не хранится в подписи.
   const after = await app.evaluate(() => JSON.stringify({ ...localStorage }));
   expect(after).not.toContain(secret);
+});
+
+test('первый терминал из другой вкладки не закрывает заполняемую форму', async ({ app }) => {
+  const field = app.locator('#terminal-directory');
+  await field.fill('/mock/workspace/src');
+  const other = await app.context().newPage();
+  try {
+    await other.goto('/');
+    await ensureHostConnected(other);
+    await openTerminal(other);
+    await other.getByRole('button', { name: 'Открыть терминал' }).click();
+    await expect(app.locator('.terminal-row')).toBeVisible();
+    await expect(field).toHaveValue('/mock/workspace/src');
+    await app.locator('.terminal-row').click();
+    await expect(app.locator('.terminal-form')).toHaveCount(0);
+    await expect(app.locator('.terminal-status .terminal-cwd')).toHaveText('/mock/workspace');
+  } finally {
+    await other.close();
+  }
 });
 
 test('новый browser context видит тот же PTY без локального автоимени', async ({ app, browser }) => {

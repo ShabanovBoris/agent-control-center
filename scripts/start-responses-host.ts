@@ -32,7 +32,7 @@ interface CodexCatalogModel {
 export function providerCatalog(payload: unknown, providerId: ResponsesProviderId, requestedModel?: string): { models: CodexCatalogModel[] } {
   const nativeModels = (payload as { models?: unknown } | null)?.models;
   if (Array.isArray(nativeModels)) {
-    // GLM публикует готовый каталог Codex, включая возможности каждой модели.
+    // В готовом каталоге Codex сохраняем объявленные возможности каждой модели.
     const models = nativeModels.filter((row): row is CodexCatalogModel =>
       row !== null && typeof row === 'object' && typeof row.slug === 'string' && row.slug.length > 0);
     if (models.length === 0) throw new Error('API провайдера: каталог /models не содержит моделей');
@@ -126,7 +126,7 @@ async function say(line: string): Promise<void> {
 async function main() {
   process.chdir(fileURLToPath(new URL('../', import.meta.url)));
   const providerId = process.argv[2] ?? '';
-  if (!isResponsesProvider(providerId)) throw new Error('Укажите провайдера wbllm или glm');
+  if (!isResponsesProvider(providerId)) throw new Error('Укажите провайдера wbllm');
   const provider = responsesProviders[providerId];
   // Обёртка тоже пишет в журнал: у принятого хоста не должно оставаться
   // stdout/stderr, ведущих в pipe умершего `up`.

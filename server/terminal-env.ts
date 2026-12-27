@@ -4,7 +4,7 @@
 // AHP 1.1.0 `createTerminal` не принимает `env` (в `CreateTerminalParams` только канал,
 // claim, имя, cwd и размер), поэтому задать окружение отдельному PTY из панели нельзя:
 // единственная точка влияния — env процесса хоста. Хосты запускают лаунчеры
-// `scripts/start-host.sh` (local) и `scripts/start-responses-host.ts` (wbllm/glm),
+// `scripts/start-host.sh` (local) и `scripts/start-responses-host.ts` (wbllm),
 // и оба нормализуют env до `exec`/`spawn`.
 //
 // Зачем чистить: CI и agent-раннеры выставляют `NO_COLOR`/`CLICOLOR`/`CI`/`FORCE_COLOR`,

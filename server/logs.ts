@@ -26,7 +26,6 @@ export interface LogSource {
 const LOG_FILES: Record<LocalHost['id'], { fileName: string; startCommand: string }> = {
   local: { fileName: '.local/host.log', startCommand: 'npm run host -- --log' },
   wbllm: { fileName: '.local/wbllm-host.log', startCommand: 'npm run host:wbllm -- --log' },
-  glm: { fileName: '.local/glm-host.log', startCommand: 'npm run host:glm -- --log' },
 };
 
 /** Таблица «hostId → фиксированный файл»: произвольный путь или хост добавить нельзя. */

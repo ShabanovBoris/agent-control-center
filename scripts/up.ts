@@ -24,7 +24,6 @@ import { probeBackendOverview } from './backend-probe.js';
 const SERVICE_PREFIX: Record<UpService, string> = {
   'host:local': '[host:local]',
   'host:wbllm': '[host:wbllm]',
-  'host:glm': '[host:glm]',
   backend: '[backend]',
   web: '[web]',
 };

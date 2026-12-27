@@ -119,7 +119,7 @@ test('после отмены поздно выданный микрофон о�
 });
 
 async function newTerminal(app: Page) {
-  await expect(app.locator('.terminal-form, .terminal-list').first()).toBeVisible();
+  await expect(app.locator('.terminal-form, .terminal-new').first()).toBeVisible();
   if (await app.getByRole('button', { name: 'Новый терминал' }).isVisible()) {
     await app.getByRole('button', { name: 'Новый терминал' }).click();
   }
@@ -146,6 +146,25 @@ test('терминал даёт проверить диктовку и вста�
   await expect(pane.locator('.xterm-helper-textarea')).toBeFocused();
   await app.keyboard.press('Enter');
   await expect(pane).toContainText('проверка правки');
+  await app.getByRole('button', { name: 'К списку сессий' }).click();
+  await app.locator('.terminal-row[aria-current="true"] ~ .terminal-row-close').click();
+});
+
+test('возврат к списку с телефона отменяет диктовку в скрытом терминале', async ({ app }) => {
+  const { recordings, inputs, cancellations } = await setup(app);
+  await app.setViewportSize({ width: 390, height: 844 });
+  await app.getByRole('button', { name: 'Терминал', exact: true }).click();
+  await newTerminal(app);
+  await record(app);
+  await expect.poll(() => recordings.length).toBe(1);
+  await backToSessionList(app);
+  await expect.poll(() => cancellations).toEqual([recordings[0]!.id]);
+  recordings[0]!.reply('echo старый');
+  await app.getByRole('button', { name: 'К терминалу' }).click();
+  await expect(app.getByRole('button', { name: 'Голосовой ввод' })).toBeEnabled();
+  await expect(app.locator('.dictation-panel')).toHaveCount(0);
+  expect(inputs).toEqual([]);
+  await backToSessionList(app);
   await app.locator('.terminal-row[aria-current="true"] ~ .terminal-row-close').click();
 });
 

@@ -11,7 +11,8 @@ import type {
 import { channelKey } from '../shared/reduce';
 import { HOST_STATUS_LABEL, PHASE_LABEL, ellipsize, isArchived, pathOf, phaseOf, selectionFromHash, selectionToHash, timeAgo, type Phase, type Selection } from './format';
 import { HealthView } from './HealthView';
-import { TerminalView } from './TerminalView';
+import { TerminalView, useTerminals } from './TerminalView';
+import { TerminalList } from './ui/TerminalList';
 import { CommandPalette } from './ui/CommandPalette';
 import { RenameDialog } from './ui/RenameDialog';
 import { SessionView } from './SessionView';
@@ -48,6 +49,8 @@ export function App() {
   const [creating, setCreating] = useState(false);
   const [showHealth, setShowHealth] = useState(() => location.hash === '#health');
   const [showTerminal, setShowTerminal] = useState(() => location.hash === '#terminal');
+  const terminals = useTerminals(overview.hosts, overviewLoaded, showTerminal);
+  const [filter, setFilter] = useState<Filter>('all');
   const [showSessionList, setShowSessionList] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [revealSeq, setRevealSeq] = useState(0);
@@ -62,6 +65,7 @@ export function App() {
       if (location.hash === '#health' || location.hash === '#terminal') {
         setShowHealth(location.hash === '#health');
         setShowTerminal(location.hash === '#terminal');
+        if (location.hash === '#terminal') setFilter('all');
         setCreating(false);
         setShowSessionList(false);
         return;
@@ -85,7 +89,6 @@ export function App() {
   // Presence и badge непрочитанных считаются от одного и того же «detail реально показан».
   const { detailVisible, presence } = panelVisibility(selection, { creating, showHealth, showTerminal, sessionList: showSessionList, mobile });
   usePresence(presence);
-  const [filter, setFilter] = useState<Filter>('all');
 
   useEffect(() => {
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
@@ -116,6 +119,14 @@ export function App() {
     setShowSessionList(false);
   };
 
+  const openTerminal = () => {
+    setFilter('all');
+    setShowTerminal(true);
+    setShowHealth(false);
+    setCreating(false);
+    setShowSessionList(false);
+  };
+
   const pinned = useMemo(() => pinnedKeys(sessionUserState.pinned), [sessionUserState.pinned]);
   const unread = useMemo(() => unreadCounts(sessionUserState.unread), [sessionUserState.unread]);
   const sessions = useMemo(
@@ -125,7 +136,7 @@ export function App() {
   const normal = sessions.filter(session => !isArchived(session.summary.status));
   const phases = normal.map(session => phaseOf(session.summary.status));
   const counts = {
-    all: normal.length,
+    all: normal.length + terminals.items.length,
     archived: sessions.length - normal.length,
     active: phases.filter(phase => phase === 'running' || phase === 'input').length,
     input: phases.filter(phase => phase === 'input').length,
@@ -141,6 +152,7 @@ export function App() {
   });
   const selected = selection && sessions.find(session =>
     session.hostId === selection.hostId && session.summary.resource === selection.sessionUri);
+  const listTerminals = filter === 'all' && terminals.items.length > 0;
 
   return (
     <div className="app" data-mobile-view={hasDetail && !showSessionList ? 'detail' : 'list'}>
@@ -165,9 +177,9 @@ export function App() {
             Поиск <kbd className="palette-kbd">{navigator.userAgent.includes('Mac') ? '⌘K' : 'Ctrl K'}</kbd>
           </button>
           <button className="primary" onClick={startSession}><Icon name="plus" />Новая сессия</button>
-          {hasDetail && showSessionList && (
+          {hasDetail && showSessionList && !showTerminal && (
             <button className="mobile-return" onClick={() => setShowSessionList(false)}>
-              {creating ? 'К форме' : showTerminal ? 'К терминалу' : showHealth ? 'К диагностике' : 'К открытому чату'}
+              {creating ? 'К форме' : showHealth ? 'К диагностике' : 'К открытому чату'}
               <Icon name="back" size={16} />
             </button>
           )}
@@ -181,7 +193,7 @@ export function App() {
         </div>
 
         <nav className="session-list" aria-label="Сессии">
-          {visible.length === 0 && (
+          {visible.length === 0 && !listTerminals && (
             <p className="muted list-empty">{!overviewLoaded ? 'Загрузка сессий…' : sessions.length === 0 ? 'Сессий пока нет.' : 'Под этот фильтр ничего не подходит.'}</p>
           )}
           {visible.map(session => {
@@ -214,14 +226,27 @@ export function App() {
               />
             );
           })}
+          {listTerminals && (
+            <TerminalList
+              items={terminals.items}
+              activeKey={showTerminal ? terminals.activeKey : undefined}
+              onSelect={(hostId, uri) => {
+                terminals.selectRow(hostId, uri);
+                openTerminal();
+              }}
+              onClose={terminals.closeTerminal}
+              onRename={terminals.startRename}
+              closeInFlight={terminals.closingBusy}
+            />
+          )}
         </nav>
 
         <div className="sidebar-tools">
           <button
             type="button"
-            aria-pressed={showTerminal}
-            onClick={() => { setShowTerminal(true); setShowHealth(false); setCreating(false); setShowSessionList(false); }}
-          ><Icon name="terminal" />Терминал</button>
+            aria-pressed={showTerminal && !terminals.activeKey}
+            onClick={openTerminal}
+          ><Icon name="terminal" />{showTerminal && mobile && showSessionList ? 'К терминалу' : 'Терминал'}</button>
           <button
             type="button"
             aria-pressed={showHealth}
@@ -234,9 +259,12 @@ export function App() {
       <main className="detail">
         {showTerminal ? (
           <TerminalView
+            terminals={terminals}
+            visible={!mobile || !showSessionList}
             hosts={overview.hosts}
             connected={backendConnected}
             overviewLoaded={overviewLoaded}
+            onShowSessions={() => { setFilter('all'); setShowSessionList(true); }}
             onClose={() => { setShowTerminal(false); setShowSessionList(true); }}
           />
         ) : showHealth ? (
@@ -295,6 +323,15 @@ export function App() {
         )}
       </main>
 
+      {terminals.renameTarget && (
+        <RenameDialog
+          heading="Переименовать терминал"
+          initialTitle={terminals.renameTarget.title}
+          fieldLabel="Название терминала"
+          onSave={terminals.saveRename}
+          onClose={terminals.cancelRename}
+        />
+      )}
       {paletteOpen && <CommandPalette onClose={() => setPaletteOpen(false)} onNavigate={navigate} />}
 
       <div className="notices" role="status">
