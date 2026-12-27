@@ -1,4 +1,4 @@
-import { expect, type Locator, type Page } from '@playwright/test';
+import { errors, expect, type Locator, type Page } from '@playwright/test';
 
 const CONNECTED_ONE = 'Подключено: 1/1';
 const CONNECTED_ANY = /^Подключено: \d+\/\d+$/;
@@ -15,11 +15,16 @@ export async function ensureHostConnected(page: Page): Promise<void> {
   await expect(summary.getByText(CONNECTED_ANY)).toBeVisible();
 
   if (!(await detailsOpen(details))) await summary.click();
-  if (!(await summary.getByText(CONNECTED_ONE, { exact: true }).isVisible().catch(() => false))) {
+  const connected = summary.getByText(CONNECTED_ONE, { exact: true });
+  if (!(await connected.isVisible())) {
     const reconnect = details.getByRole('button', { name: 'Подключить снова' });
-    // Кнопка может исчезнуть между проверкой и кликом: хост успел подключиться сам.
-    if (await reconnect.isVisible().catch(() => false)) await reconnect.click().catch(() => undefined);
-    await expect(summary.getByText(CONNECTED_ONE, { exact: true })).toBeVisible({ timeout: 20_000 });
+    // При автоподключении кнопка исчезает прямо во время клика. Без отдельного
+    // таймаута Playwright ждёт её возвращения до конца теста.
+    if (await reconnect.isVisible()) {
+      try { await reconnect.click({ timeout: 2_000 }); }
+      catch (error) { if (!(error instanceof errors.TimeoutError)) throw error; }
+    }
+    await expect(connected).toBeVisible({ timeout: 20_000 });
   }
   if (await detailsOpen(details)) await summary.click();
 }
