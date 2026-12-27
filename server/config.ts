@@ -93,16 +93,20 @@ export async function loadConfig(path: string, overrides: ConfigOverrides = {}):
   };
 }
 
-export function toHostConfig(entry: HostEntry): HostConfig {
+export function toHostConfig(entry: HostEntry, canConnect?: () => Promise<boolean>): HostConfig {
   return {
     id: entry.id,
     label: entry.label,
-    transportFactory: async () => {
+    transportFactory: async (_id, signal) => {
+      // При фоновом запуске порт может быть занят чужим процессом. Отправляем
+      // токен только после подтверждения экземпляра, в том числе при reconnect.
+      if (canConnect && !await canConnect()) throw new Error(`Ожидание запуска хоста «${entry.label}».`);
       const url = new URL(entry.url);
       if (entry.tokenFile) {
         // Agent Host VS Code принимает токен только в query-параметре tkn.
         url.searchParams.set('tkn', (await readFile(entry.tokenFile, 'utf8')).trim());
       }
+      signal.throwIfAborted();
       return guardHostActions(await WebSocketTransport.connect(url), entry.id);
     },
   };

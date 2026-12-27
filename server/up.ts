@@ -59,7 +59,7 @@ export interface UpTimeouts {
 }
 
 export interface UpPolicy {
-  /** Сколько перезапусков одного сервиса допускается подряд. */
+  /** Сколько перезапусков backend или web допускается подряд. Хосты восстанавливаются без лимита. */
   restartLimit: number;
   restartBackoffMs: readonly number[];
   restartResetMs: number;
@@ -113,7 +113,7 @@ export const DEFAULT_UP_TIMEOUTS: UpTimeouts = {
 export const UP_USAGE = `Использование: npm run up [--supervised] [--keep-awake] [--help]
 
 Поднимает локальные хосты из hosts.json, backend и web (Vite) и гасит всё по Ctrl+C/SIGTERM.
-  --supervised    режим launchd: принимать живые хосты и перезапускать только упавший сервис
+  --supervised    режим launchd: запускать панель сразу, принимать и восстанавливать хосты в фоне
   --keep-awake    не давать macOS уснуть, пока жив up (caffeinate; только macOS)
   -h, --help      показать справку
 
@@ -315,23 +315,26 @@ async function runUpCore(options: RunUpOptions, outcome: RunOutcome): Promise<nu
     return 1;
   }
 
-  // 3. Провайдер: значения не печатаем.
-  const missing: string[] = [];
-  for (const host of hosts) {
-    if (!isResponsesProvider(host.id)) continue;
-    const key = responsesProviders[host.id].envKey;
-    if (!(env[key] || providerEnv?.[key])?.trim()) missing.push(key);
-  }
-  if (missing.length > 0) {
-    deps.log(`[up] Укажите ${missing.join(' и ')} в окружении или в ${providerEnvFile} (образец: model-provider.env.example).`);
-    return 1;
-  }
-
-  // 4. VS Code CLI: тот же путь, по которому localInstance узнаёт хост.
-  const cli = await resolveVSCodeCli(env, deps.isExecutable);
-  if ('error' in cli) {
-    deps.log(`[up] ${cli.error}`);
-    return 1;
+  // 3–4. В ручном режиме проверяем все зависимости до spawn. В supervised
+  // недоступный CLI и ключ провайдера относятся только к запуску конкретного хоста.
+  let manualCli: string | undefined;
+  if (!supervised) {
+    const missing: string[] = [];
+    for (const host of hosts) {
+      if (!isResponsesProvider(host.id)) continue;
+      const key = responsesProviders[host.id].envKey;
+      if (!(env[key] || providerEnv?.[key])?.trim()) missing.push(key);
+    }
+    if (missing.length > 0) {
+      deps.log(`[up] Укажите ${missing.join(' и ')} в окружении или в ${providerEnvFile} (образец: model-provider.env.example).`);
+      return 1;
+    }
+    const cli = await resolveVSCodeCli(env, deps.isExecutable);
+    if ('error' in cli) {
+      deps.log(`[up] ${cli.error}`);
+      return 1;
+    }
+    manualCli = cli.cli;
   }
 
   if (signal.aborted) {
@@ -376,14 +379,15 @@ async function runUpCore(options: RunUpOptions, outcome: RunOutcome): Promise<nu
     }
   }
 
-  // 7. Текущее состояние. Проба backend недоступна, пока backend не запущен.
+  // 7. В автозапуске даже проверка хоста (реестр, PID, порт) идёт в фоне.
+  const blockingHosts = supervised ? [] : hosts;
   let instances: (HostInstance | undefined)[];
   let overview: Overview | undefined;
   let backendError: string | undefined;
   let webAlive = false;
   try {
     [instances, overview, webAlive] = await Promise.all([
-      Promise.all(hosts.map(host => deps.inspectHost(host))),
+      Promise.all(blockingHosts.map(host => deps.inspectHost(host))),
       deps.probeBackend().catch((error: unknown) => { backendError = text(error); return undefined; }),
       deps.probeWeb().catch(() => false),
     ]);
@@ -395,7 +399,7 @@ async function runUpCore(options: RunUpOptions, outcome: RunOutcome): Promise<nu
   const overviewStatus = (id: LocalHost['id']) => overview?.hosts.find(host => host.id === id)?.status;
   const backendReady = hosts.every(host => overviewStatus(host.id) === 'connected');
   const states: ServiceState[] = [
-    ...hosts.map((host, index): ServiceState => ({
+    ...blockingHosts.map((host, index): ServiceState => ({
       service: serviceOf(host), label: host.id, port: host.port, host: '127.0.0.1',
       live: instances[index] !== undefined, portBusy: false,
       ...(instances[index] ? { note: `pid ${instances[index].pid}` } : {}),
@@ -507,34 +511,35 @@ async function runUpCore(options: RunUpOptions, outcome: RunOutcome): Promise<nu
         attempt.exit = exit;
         return;
       }
-      await afterExit(child.service, child, exit, host);
+      await afterExit(child.service, exit, host);
     });
     return entry;
   };
 
-  /**
-   * Гасит процесс, для которого не удалось сохранить владение: иначе следующий
-   * запуск увидит живой backend/Vite без записи и примет его за чужой стенд.
-   */
+  /** До следующей попытки завершаем только ребёнка, которого сами запустили. */
   const abandon = async (service: UpService, entry: Running): Promise<void> => {
-    trySignal(service, entry.child, 'SIGTERM');
+    if (!entry.exited) trySignal(service, entry.child, 'SIGTERM');
     await waitDone([[service, entry]], timeouts.stopWaitMs);
     if (!entry.exited) {
       trySignal(service, entry.child, 'SIGKILL');
       await waitDone([[service, entry]], timeouts.stopWaitMs);
     }
-    entry.child.dispose();
-    deps.log(`[up] ${service} (pid ${entry.child.pid}) остановлен: без записи о владении он остался бы без супервизора.`);
+    // Потоки хоста освобождает его очередь восстановления либо stopAll.
+    if (!entry.host) entry.child.dispose();
   };
 
-  const afterExit = async (service: UpService, child: UpChild, exit: UpExit, host?: LocalHost): Promise<void> => {
+  const afterExit = async (service: UpService, exit: UpExit, host?: LocalHost): Promise<void> => {
+    if (supervised && host) {
+      readyHosts.delete(host.id);
+      queueRecovery(service, () => restoreHost(host, exit));
+      return;
+    }
     // code-tunnel может пережить обёртку (detach из панели): сначала проверяем хост.
     if (host) {
       const instance = await deps.inspectHost(host).catch(() => undefined);
       if (stopping) return;
       if (instance) {
         deps.log(`[up] Обёртка ${service} завершилась (${exitText(exit)}), но хост «${host.label}» ещё работает (pid ${instance.pid}).`);
-        if (supervised) adoptHost(host, instance);
         return;
       }
     }
@@ -545,7 +550,9 @@ async function runUpCore(options: RunUpOptions, outcome: RunOutcome): Promise<nu
       interrupt('failure');
       return;
     }
-    queueRestart(service, exit, host);
+    if (service === 'backend' || service === 'web') {
+      queueRecovery(service, () => handleExit(service, exit));
+    }
   };
 
   /** Уточняет запись (instancePid для хоста). Лидер уже записан после spawn, поэтому сбой не фатален. */
@@ -558,7 +565,7 @@ async function runUpCore(options: RunUpOptions, outcome: RunOutcome): Promise<nu
     }
   };
 
-  const adoptHost = (host: LocalHost, instance: HostInstance): void => {
+  const adoptHost = async (host: LocalHost, instance: HostInstance): Promise<void> => {
     const service = serviceOf(host);
     const tracked = running.get(service);
     if (tracked && !tracked.exited && tracked.child.pid === instance.pid) return;
@@ -566,7 +573,7 @@ async function runUpCore(options: RunUpOptions, outcome: RunOutcome): Promise<nu
     deps.log(`[up] Принимаю под наблюдение ${service} (pid ${instance.pid}): активный ход не прерывается.`);
     readyHosts.set(host.id, instance);
     launch(child, host);
-    void confirmOwnership(service, instance.pid, instance.pid);
+    await confirmOwnership(service, instance.pid, instance.pid);
   };
 
   const waitFor = async (
@@ -596,7 +603,7 @@ async function runUpCore(options: RunUpOptions, outcome: RunOutcome): Promise<nu
     spawnChild: () => UpChild,
     attempt: Attempt,
     host?: LocalHost,
-  ): Promise<{ child: UpChild } | { error: string }> => {
+  ): Promise<Running | { error: string }> => {
     let child: UpChild;
     try {
       child = spawnChild();
@@ -613,18 +620,19 @@ async function runUpCore(options: RunUpOptions, outcome: RunOutcome): Promise<nu
         await outcome.ownership!.record(service, { leaderPid: child.pid });
       } catch (error) {
         await abandon(service, entry);
+        deps.log(`[up] Остановка ${service} (pid ${entry.child.pid}): без записи о владении он остался бы без супервизора.`);
         return { error: `Не удалось сохранить владение ${service}: ${text(error)}.` };
       }
     }
-    return { child };
+    return entry;
   };
 
-  const startHost = async (host: LocalHost, retry = false): Promise<StartResult> => {
+  const startHost = async (host: LocalHost, cli: string): Promise<StartResult> => {
     const service = serviceOf(host);
     const attempt: Attempt = { active: true };
     const childEnv: NodeJS.ProcessEnv = {
       ...env,
-      VSCODE_CLI: cli.cli,
+      VSCODE_CLI: cli,
       ...(host.id === 'local'
         ? { AHP_PORT: String(host.port), AHP_SERVER_DATA_DIR: host.serverData }
         : { RESPONSES_AHP_PORT: String(host.port) }),
@@ -632,7 +640,7 @@ async function runUpCore(options: RunUpOptions, outcome: RunOutcome): Promise<nu
     const spawned = await spawnStage(service, () => deps.spawnHost(host, childEnv), attempt, host);
     if ('error' in spawned) {
       attempt.active = false;
-      if (!retry) { fail(spawned.error); await logHostTail(host); }
+      if (!supervised) { fail(spawned.error); await logHostTail(host); }
       return { ok: false, reason: spawned.error };
     }
     const started = await waitFor(timeouts.hostStartMs, async () => {
@@ -641,22 +649,25 @@ async function runUpCore(options: RunUpOptions, outcome: RunOutcome): Promise<nu
       readyHosts.set(host.id, instance);
       return true;
     }, attempt, elapsed => `[up] Ждём хост «${host.label}» (${Math.round(elapsed / 1000)} с). Первый запуск может скачать сборку ~600 МБ; журнал: ${hostLogName(host)}.`);
+    // Пока попытка активна, её выход не ставит второй перезапуск в очередь.
+    // По таймауту нельзя оставлять зависшую обёртку параллельно следующей.
+    const timedOut = !started && !attempt.exit && !signal.aborted && !stopping && !failure;
+    if (supervised && timedOut) await abandon(service, spawned);
     attempt.active = false;
     if (started) {
       const instance = readyHosts.get(host.id);
       if (instance) {
         await confirmOwnership(service, spawned.child.pid, instance.pid);
       }
-      if (attempt.exit) void afterExit(service, spawned.child, attempt.exit, host);
+      if (attempt.exit) void afterExit(service, attempt.exit, host);
       return { ok: true };
     }
-    const reason = attempt.exit
+    const reason = !timedOut && attempt.exit
       ? `хост «${host.label}» завершился (${exitText(attempt.exit)}).`
       : signal.aborted || stopping
         ? `запуск хоста «${host.label}» остановлен.`
         : `хост «${host.label}» не запустился за ${Math.round(timeouts.hostStartMs / 1000)} с.`;
-    if (!retry && !signal.aborted && !stopping) { fail(reason); await logHostTail(host); }
-    else deps.log(`[up] Попытка запуска ${service} не удалась: ${reason}`);
+    if (!supervised && !signal.aborted && !stopping) { fail(reason); await logHostTail(host); }
     return { ok: false, reason };
   };
 
@@ -672,9 +683,9 @@ async function runUpCore(options: RunUpOptions, outcome: RunOutcome): Promise<nu
       try {
         const state = await deps.probeBackend();
         lastBackendNote = `Backend отвечает, хосты: ${hosts.map(host => `${host.id} ${state.hosts.find(item => item.id === host.id)?.status ?? 'нет'}`).join(', ')}.`;
-        // При восстановлении достаточно ответа backend: иначе недоступный хост
-        // заставлял бы бесконечно перезапускать живой backend.
-        if (retry) return true;
+        // AHP переподключает каждый хост отдельно. Для автозапуска достаточно
+        // валидной сводки, даже если ни один хост ещё не подключился.
+        if (supervised) return true;
         return hosts.every(host => state.hosts.some(item => item.id === host.id && item.status === 'connected'));
       } catch (error) {
         lastBackendNote = `Backend недоступен: ${text(error)}`;
@@ -683,14 +694,14 @@ async function runUpCore(options: RunUpOptions, outcome: RunOutcome): Promise<nu
     }, attempt, elapsed => `[up] Ждём backend (${Math.round(elapsed / 1000)} с). ${lastBackendNote}`);
     attempt.active = false;
     if (started) {
-      if (attempt.exit) void afterExit('backend', spawned.child, attempt.exit);
+      if (attempt.exit) void afterExit('backend', attempt.exit);
       return { ok: true };
     }
     const reason = attempt.exit
       ? `backend завершился (${exitText(attempt.exit)}). ${lastBackendNote}`
       : signal.aborted || stopping
         ? 'запуск backend остановлен.'
-        : `Backend не подключил ${hosts.map(host => host.id).join(', ')} за ${Math.round(timeouts.backendStartMs / 1000)} с. ${lastBackendNote}`;
+        : `Backend не готов за ${Math.round(timeouts.backendStartMs / 1000)} с. ${lastBackendNote}`;
     if (!retry && !signal.aborted && !stopping) {
       fail(reason);
       for (const host of hosts) await logHostTail(host);
@@ -711,7 +722,7 @@ async function runUpCore(options: RunUpOptions, outcome: RunOutcome): Promise<nu
       elapsed => `[up] Ждём web (${Math.round(elapsed / 1000)} с).`);
     attempt.active = false;
     if (started) {
-      if (attempt.exit) void afterExit('web', spawned.child, attempt.exit);
+      if (attempt.exit) void afterExit('web', attempt.exit);
       return { ok: true };
     }
     const reason = attempt.exit
@@ -722,13 +733,6 @@ async function runUpCore(options: RunUpOptions, outcome: RunOutcome): Promise<nu
     if (!retry && !signal.aborted && !stopping) fail(reason);
     else deps.log(`[up] Попытка запуска web не удалась: ${reason}`);
     return { ok: false, reason };
-  };
-
-  const startService = (service: UpService, host: LocalHost | undefined, retry: boolean): Promise<StartResult> => {
-    if (service === 'backend') return startBackend(retry);
-    if (service === 'web') return startWeb(retry);
-    if (!host) return Promise.resolve({ ok: false, reason: `неизвестный хост для ${service}` });
-    return startHost(host, retry);
   };
 
   const budgets = new Map<UpService, RestartBudget>();
@@ -751,9 +755,9 @@ async function runUpCore(options: RunUpOptions, outcome: RunOutcome): Promise<nu
 
   const handlerChains = new Map<UpService, Promise<void>>();
   const inFlight = new Set<Promise<void>>();
-  const queueRestart = (service: UpService, exit: UpExit, host?: LocalHost): void => {
+  const queueRecovery = (service: UpService, recover: () => Promise<void>): void => {
     const next = (handlerChains.get(service) ?? Promise.resolve())
-      .then(() => handleExit(service, exit, host))
+      .then(recover)
       .catch(error => {
         failure = `Сбой супервизора ${service}: ${text(error)}`;
         deps.log(`[up] ${failure}`);
@@ -767,10 +771,11 @@ async function runUpCore(options: RunUpOptions, outcome: RunOutcome): Promise<nu
   const waitPlannedRestart = async (host: LocalHost): Promise<boolean> => {
     let deadline = Date.now() + policy.hostGraceMs;
     let planned = false;
-    while (!stopping && !failure) {
+    while (!stopping && !failure && !signal.aborted) {
       const instance = await deps.inspectHost(host).catch(() => undefined);
+      if (stopping || failure || signal.aborted) return true;
       if (instance) {
-        adoptHost(host, instance);
+        await adoptHost(host, instance);
         return true;
       }
       if (!planned) {
@@ -787,7 +792,69 @@ async function runUpCore(options: RunUpOptions, outcome: RunOutcome): Promise<nu
     return true;
   };
 
-  async function handleExit(service: UpService, exit: UpExit, host?: LocalHost): Promise<void> {
+  // Первый запуск и дальнейшие отказы проходят через одну очередь на хост.
+  // Пауза ограничена последним значением backoff, число попыток не ограничено.
+  async function restoreHost(host: LocalHost, exit?: UpExit): Promise<void> {
+    const service = serviceOf(host);
+    const budget = budgetFor(service);
+    let reason = exit && `завершился (${exitText(exit)})`;
+    while (!stopping && !failure && !signal.aborted) {
+      const previous = running.get(service);
+      if (previous) {
+        if (!previous.exited) return;
+        previous.child.dispose();
+        running.delete(service);
+        await outcome.ownership!.forget(service).catch(error => {
+          deps.log(`[up] Не удалось удалить запись ${service}: ${text(error)}`);
+        });
+      }
+      if (exit) {
+        if (await waitPlannedRestart(host)) return;
+        exit = undefined;
+      }
+      if (reason) {
+        const attempt = budget.noteFailure();
+        const waitMs = budget.nextDelayMs();
+        deps.log(`[up] ${service}: ${reason} Повтор ${attempt} в фоне через ${waitMs / 1000} с. Журнал: ${hostLogName(host)}.`);
+        await abortableDelay(waitMs);
+      }
+      if (stopping || failure || signal.aborted) return;
+      try {
+        const instance = await deps.inspectHost(host);
+        if (stopping || failure || signal.aborted) return;
+        if (instance) {
+          await adoptHost(host, instance);
+          budget.noteSuccess();
+          return;
+        }
+        if (ready) {
+          const state = await deps.probeBackend().catch(() => undefined);
+          if (state?.hosts.some(item => item.id === host.id && item.restarting)) {
+            reason = 'Плановый перезапуск ещё не завершён.';
+            continue;
+          }
+        }
+        const cli = await resolveVSCodeCli(env, deps.isExecutable);
+        if ('error' in cli) { reason = cli.error; continue; }
+        if (!await deps.portFree(host.port, '127.0.0.1')) {
+          reason = `Порт ${host.port} занят, второй процесс не запускаю.`;
+          continue;
+        }
+        if (stopping || failure || signal.aborted) return;
+        const result = await startHost(host, cli.cli);
+        if (result.ok) {
+          budget.noteSuccess();
+          deps.log(`[up] ${service} запущен. Подключение выполняет backend.`);
+          return;
+        }
+        reason = result.reason;
+      } catch (error) {
+        reason = text(error);
+      }
+    }
+  }
+
+  async function handleExit(service: 'backend' | 'web', exit: UpExit): Promise<void> {
     if (stopping || failure) return;
     if (service === 'backend' && exit.code === BACKEND_RESTART_EXIT_CODE) {
       deps.log('[up] Backend запросил плановый перезапуск (код 75): второй процесс не нужен, перезапускаю под собой.');
@@ -803,20 +870,10 @@ async function runUpCore(options: RunUpOptions, outcome: RunOutcome): Promise<nu
       await handleExit(service, { code: null, signal: null });
       return;
     }
-    if (host) {
-      const instance = await deps.inspectHost(host).catch(() => undefined);
-      if (stopping || failure) return;
-      if (instance) {
-        adoptHost(host, instance);
-        return;
-      }
-      if (await waitPlannedRestart(host)) return;
-    }
     const budget = budgetFor(service);
     if (!budget.canRestart()) {
       failure = `${service} не восстановился после ${policy.restartLimit} попыток. Проверьте .local/up.log и журнал сервиса.`;
       deps.log(`[up] ${failure}`);
-      if (host) await logHostTail(host);
       interrupt('failure');
       return;
     }
@@ -825,39 +882,28 @@ async function runUpCore(options: RunUpOptions, outcome: RunOutcome): Promise<nu
     deps.log(`[up] ${service} завершился (${exitText(exit)}). Перезапуск ${attemptNo}/${policy.restartLimit} через ${(waitMs / 1000).toFixed(1)} с.`);
     await abortableDelay(waitMs);
     if (stopping || failure) return;
-    if (host) {
-      const instance = await deps.inspectHost(host).catch(() => undefined);
-      if (stopping || failure) return;
-      if (instance) {
-        adoptHost(host, instance);
-        return;
-      }
-    }
     if (!await waitPortFreeWithin(service, timeouts.stopGraceMs)) {
       deps.log(`[up] Порт сервиса ${service} всё ещё занят: попытка ${attemptNo} не запускает второй процесс. Проверьте lsof -nP -iTCP:${portOf(service).port} -sTCP:LISTEN.`);
-      await handleExit(service, { code: null, signal: null }, host);
+      await handleExit(service, { code: null, signal: null });
       return;
     }
     if (stopping || failure) return;
-    const result = await startService(service, host, true);
+    const result = service === 'backend' ? await startBackend(true) : await startWeb(true);
     if (result.ok) {
       budget.noteSuccess();
       deps.log(`[up] ${service} снова в строю.`);
       return;
     }
     deps.log(`[up] Попытка ${attemptNo} для ${service} не удалась: ${result.reason}`);
-    await handleExit(service, { code: null, signal: null }, host);
+    await handleExit(service, { code: null, signal: null });
   }
 
   try {
     if (supervised) {
-      hosts.forEach((host, index) => {
-        const instance = instances[index];
-        if (instance) adoptHost(host, instance);
-      });
+      for (const host of hosts) queueRecovery(serviceOf(host), () => restoreHost(host));
     }
     const stages: (() => Promise<StartResult>)[] = [
-      ...hosts.filter((_, index) => !supervised || !instances[index]).map(host => () => startHost(host)),
+      ...blockingHosts.map(host => () => startHost(host, manualCli!)),
       () => startBackend(false),
       () => startWeb(false),
     ];
@@ -893,7 +939,10 @@ async function runUpCore(options: RunUpOptions, outcome: RunOutcome): Promise<nu
       '[up] Стенд готов:',
       `  web      http://127.0.0.1:${webPort}`,
       `  backend  ws://${formatHostPort(config.listen.host, config.listen.port)}/ws${options.phonePort !== undefined ? ` (+ телефон 127.0.0.1:${options.phonePort})` : ''}`,
-      ...hosts.map(host => `  ${host.id.padEnd(8)} ws://127.0.0.1:${host.port} (pid ${readyHosts.get(host.id)?.pid ?? '?'})`),
+      ...hosts.map(host => {
+        const instance = readyHosts.get(host.id);
+        return `  ${host.id.padEnd(8)} ws://127.0.0.1:${host.port} (${instance ? `pid ${instance.pid}` : 'запуск в фоне'})`;
+      }),
       `  журналы  ${hosts.map(hostLogName).join(', ')}`,
       '  Ctrl+C — остановить всё.',
     ].join('\n');

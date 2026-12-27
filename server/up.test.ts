@@ -578,9 +578,9 @@ test('C-01: запись владения backend и web создаётся до
 });
 
 test('C-01: сбой записи владения гасит ребёнка и возвращает 1', async () => {
-  const harness = new Harness({ ready: true, supervised: true, recordFails: 'backend' });
+  const harness = new Harness({ ready: true, supervised: true, recordFails: 'backend', live: ['host:local', 'host:wbllm'] });
   assert.equal(await harness.run(), 1);
-  assert.deepEqual(harness.spawns, ['host:local', 'host:wbllm', 'backend']);
+  assert.deepEqual(harness.spawns, ['backend']);
   assert.deepEqual(signalsOf(harness, 'backend'), ['SIGTERM'], 'неучтённый backend должен быть погашен');
   assert.deepEqual(signalsOf(harness, 'host:local'), []);
   assert.ok(harness.text().includes('Не удалось сохранить владение backend'), harness.text());
@@ -592,7 +592,7 @@ test('C-01: подтверждённый backend с живым лидером п
   const running = harness.run();
   await harness.waitReady();
   assert.deepEqual(harness.groupSignals, [{ pid: 7100, signal: 'SIGTERM' }]);
-  assert.deepEqual(harness.spawns, ['host:local', 'host:wbllm', 'backend', 'web']);
+  assert.deepEqual([...harness.spawns].sort(), ['backend', 'host:local', 'host:wbllm', 'web']);
   assert.deepEqual(signalsOf(harness, 'host:local'), []);
   assert.deepEqual(signalsOf(harness, 'host:wbllm'), []);
   assert.ok(harness.text().includes('Останавливаю прежний backend (pid 7100)'), harness.text());
@@ -713,16 +713,143 @@ test('supervised: плановый restarting не спавнит второй �
   assert.equal(await running, 0);
 });
 
-test('supervised: быстрый выход child во время старта даёт код 1 без ожидания таймаута', async () => {
-  const harness = new Harness({ supervised: true, timeouts: { hostStartMs: 5000 } });
+test('supervised: быстрый выход backend во время старта даёт код 1 без ожидания таймаута', async () => {
+  const harness = new Harness({ supervised: true, timeouts: { backendStartMs: 5000 } });
   const startedAt = Date.now();
   const running = harness.run();
-  await waitForChild(harness, 'host:local');
-  harness.exit('host:local', 1);
+  await waitForChild(harness, 'backend');
+  harness.exit('backend', 1);
   assert.equal(await running, 1);
   assert.ok(Date.now() - startedAt < 2000, `ожидание затянулось: ${Date.now() - startedAt} мс`);
-  assert.ok(harness.text().includes('хост «Local» завершился (код 1)'), harness.text());
+  assert.ok(harness.text().includes('backend завершился (код 1)'), harness.text());
   assert.equal(harness.released, false);
+});
+
+test('supervised: оба хоста недоступны до появления CLI, панель готова и остаётся запущенной', async t => {
+  let cliAvailable = false;
+  const harness = new Harness({
+    supervised: true, ready: true, providerEnv: undefined,
+    deps: { isExecutable: () => cliAvailable },
+  });
+  for (const host of harness.backendOverview.hosts) host.status = 'reconnecting';
+  const running = harness.run();
+  t.after(async () => { harness.controller.abort(); await running; });
+  await harness.waitReady();
+  assert.deepEqual(harness.spawns, ['backend', 'web']);
+  cliAvailable = true;
+  await Promise.all(hosts.map(host => waitForChild(harness, serviceOf(host))));
+  assert.deepEqual([...harness.spawns].sort(), ['backend', 'host:local', 'host:wbllm', 'web']);
+  assert.deepEqual(harness.signals, []);
+  harness.controller.abort();
+  assert.equal(await running, 0);
+});
+
+test('supervised: ошибка чтения реестра одного хоста не блокирует запуск и остановку во время паузы', async t => {
+  const harness = new Harness({ supervised: true, ready: true, policy: { restartBackoffMs: [30_000] } });
+  const inspect = harness.options.deps.inspectHost;
+  let checks = 0;
+  harness.options.deps.inspectHost = async host => {
+    if (host.id === 'local') return inspect(host);
+    checks++;
+    throw new Error('реестр недоступен');
+  };
+  const running = harness.run();
+  t.after(async () => { harness.controller.abort(); await running; });
+  await harness.waitReady();
+  await waitForChild(harness, 'host:local');
+  assert.match(harness.text(), /реестр недоступен/);
+  const beforeStop = Date.now();
+  harness.controller.abort();
+  assert.equal(await running, 0);
+  assert.ok(Date.now() - beforeStop < 2000, 'остановка должна прервать ожидание повтора');
+  assert.equal(checks, 1);
+  assert.deepEqual([...harness.spawns].sort(), ['backend', 'host:local', 'web']);
+});
+
+test('supervised: медленный local не задерживает web и WBLLM, выход при старте восстанавливается в фоне', async t => {
+  const harness = new Harness({ supervised: true, ready: true, timeouts: { hostStartMs: 5000 } });
+  harness.backendOverview.hosts[0]!.status = 'reconnecting';
+  const inspect = harness.options.deps.inspectHost;
+  let available = false;
+  harness.options.deps.inspectHost = host => host.id === 'local' && !available ? Promise.resolve(undefined) : inspect(host);
+  const running = harness.run();
+  t.after(async () => { harness.controller.abort(); await running; });
+  const first = await waitForChild(harness, 'host:local');
+  await harness.waitReady();
+  await waitForChild(harness, 'host:wbllm');
+  assert.ok(harness.text().includes('в фоне'), harness.text());
+  harness.exit('host:local', 1);
+  available = true;
+  await waitForChild(harness, 'host:local', first.pid);
+  assert.deepEqual(harness.spawns.filter(service => service !== 'host:local').sort(), ['backend', 'host:wbllm', 'web']);
+  assert.deepEqual(harness.signals, []);
+  harness.controller.abort();
+  assert.equal(await running, 0);
+});
+
+test('supervised: сбой WBLLM после готовности не исчерпывает бюджет панели, даже если API долго недоступен', async t => {
+  const harness = new Harness({ supervised: true, ready: true, policy: { restartLimit: 2 } });
+  const spawn = harness.options.deps.spawnHost;
+  let failures = 0;
+  harness.options.deps.spawnHost = (host, env) => {
+    if (host.id === 'wbllm' && failures > 0) {
+      failures--;
+      throw new Error('недоступен каталог провайдера');
+    }
+    return spawn(host, env);
+  };
+  const running = harness.run();
+  t.after(async () => { harness.controller.abort(); await running; });
+  await harness.waitReady();
+  const first = await waitForChild(harness, 'host:wbllm');
+  failures = 4;
+  harness.backendOverview.hosts[1]!.status = 'reconnecting';
+  harness.exit('host:wbllm', 1);
+  await waitForChild(harness, 'host:wbllm', first.pid);
+  assert.equal(failures, 0);
+  assert.deepEqual(harness.spawns.filter(service => service !== 'host:wbllm').sort(), ['backend', 'host:local', 'web']);
+  assert.deepEqual(harness.signals, []);
+  assert.equal(harness.released, undefined);
+  harness.controller.abort();
+  assert.equal(await running, 0);
+});
+
+test('supervised: занятый порт хоста не блокирует панель, после освобождения запускается только этот хост', async t => {
+  let busy = true;
+  const harness = new Harness({
+    supervised: true, ready: true, providerEnv: undefined,
+    deps: { portFree: async port => port !== wbllmHost.port || !busy },
+  });
+  harness.backendOverview.hosts[1]!.status = 'reconnecting';
+  const running = harness.run();
+  t.after(async () => { harness.controller.abort(); await running; });
+  await harness.waitReady();
+  assert.equal(harness.spawns.includes('host:wbllm'), false);
+  assert.deepEqual(harness.killed, []);
+  assert.deepEqual(harness.groupSignals, []);
+  busy = false;
+  await waitForChild(harness, 'host:wbllm');
+  assert.deepEqual([...harness.spawns].sort(), ['backend', 'host:local', 'host:wbllm', 'web']);
+  harness.controller.abort();
+  assert.equal(await running, 0);
+});
+
+test('supervised: зависший запуск не оставляет два процесса хоста при повторе', async t => {
+  const harness = new Harness({ supervised: true, ready: true, timeouts: { hostStartMs: 40 } });
+  const inspect = harness.options.deps.inspectHost;
+  harness.options.deps.inspectHost = host => host.id === 'wbllm' && harness.spawns.filter(s => s === 'host:wbllm').length < 2
+    ? Promise.resolve(undefined) : inspect(host);
+  const running = harness.run();
+  t.after(async () => { harness.controller.abort(); await running; });
+  const first = await waitForChild(harness, 'host:wbllm');
+  await harness.waitReady();
+  await waitForChild(harness, 'host:wbllm', first.pid);
+  assert.ok(first.disposed);
+  assert.equal(signalsOf(harness, 'host:wbllm').length, 1);
+  assert.equal(harness.spawns.filter(service => service === 'host:wbllm').length, 2);
+  assert.deepEqual(signalsOf(harness, 'host:local'), []);
+  harness.controller.abort();
+  assert.equal(await running, 0);
 });
 
 test('supervised: другой up — код 0 без проб и спавна', async () => {

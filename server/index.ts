@@ -471,7 +471,10 @@ async function handlePinCall(call: PinCall): Promise<boolean> {
 
 // Порог проверяется на старте: опечатка в env не должна тихо отключать уборку PTY.
 const terminalIdle = terminalIdleMs(process.env.ACC_TERMINAL_IDLE_MS);
-await hub.start(config.hosts.map(toHostConfig));
+await hub.start(config.hosts.map(entry => {
+  const local = supervised && locals.find(host => host.id === entry.id);
+  return toHostConfig(entry, local ? async () => Boolean(await localInstance(local)) : undefined);
+}));
 // Брошенные свои терминалы закрываются по таймеру: PTY на маке не должен жить вечно.
 const terminalSweep = setInterval(() => {
   try {

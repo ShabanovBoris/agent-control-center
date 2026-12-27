@@ -123,7 +123,8 @@ async function main(): Promise<number> {
   const hosts = localHosts(config.hosts);
 
   const providerEnvFile = process.env.AHP_PROVIDER_ENV_FILE ?? '.local/model-provider.env';
-  const provider = await readProviderEnv(providerEnvFile);
+  // В фоне лаунчер хоста перечитывает файл при каждой попытке, в том числе после исправления ключа.
+  const provider = args.supervised ? {} : await readProviderEnv(providerEnvFile);
   if (provider.error) {
     console.error(`[up] ${provider.error}`);
     return 1;

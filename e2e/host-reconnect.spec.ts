@@ -1,6 +1,19 @@
 import { createSession, expectCompletedTurn, sendMessage } from './support/app';
 import { expect, test } from './support/fixtures';
 
+test('открывает панель без хоста и подключает его без действий пользователя', async ({ page, mockHost }) => {
+  // Фикстура app при необходимости нажимает «Подключить снова». Здесь важен полностью автоматический путь.
+  await mockHost.stop();
+  await page.goto('/');
+  const summary = page.locator('details.hosts summary');
+  await expect(summary.getByText('Подключено: 0/1', { exact: true })).toBeVisible();
+  const openedAt = await page.evaluate(() => performance.timeOrigin);
+  await mockHost.start();
+  await expect(summary.getByText('Подключено: 1/1', { exact: true })).toBeVisible({ timeout: 45_000 });
+  expect(await page.evaluate(() => performance.timeOrigin)).toBe(openedAt);
+  await createSession(page);
+});
+
 test('переживает обрыв и переподключение хоста', async ({ app, mockHost }) => {
   await createSession(app);
   await sendMessage(app, 'до обрыва');

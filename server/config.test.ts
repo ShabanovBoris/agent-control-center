@@ -1,12 +1,44 @@
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { loadConfig } from './config.js';
+import { WebSocketServer } from 'ws';
+import { loadConfig, toHostConfig } from './config.js';
 
 const repositoryConfig = (file: string) => fileURLToPath(new URL(`../${file}`, import.meta.url));
+
+test('при каждом подключении проверяет экземпляр хоста до передачи токена', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'acc-config-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const tokenFile = join(dir, 'token');
+  await writeFile(tokenFile, 'test-token');
+  const listener = new WebSocketServer({ host: '127.0.0.1', port: 0 });
+  t.after(() => {
+    for (const socket of listener.clients) socket.terminate();
+    listener.close();
+  });
+  await once(listener, 'listening');
+  const address = listener.address();
+  assert.ok(address && typeof address !== 'string');
+  const requests: string[] = [];
+  listener.on('connection', (_, request) => requests.push(request.url!));
+  let verified = false;
+  const config = toHostConfig({
+    id: 'local', label: 'Local', url: `ws://127.0.0.1:${address.port}`, tokenFile,
+  }, async () => verified);
+  const connect = () => config.transportFactory(config.id, new AbortController().signal);
+  await assert.rejects(connect, /Ожидание запуска хоста/);
+  assert.deepEqual(requests, []);
+  verified = true;
+  const transport = await connect();
+  await transport.close();
+  verified = false;
+  await assert.rejects(connect, /Ожидание запуска хоста/);
+  assert.deepEqual(requests, ['/?tkn=test-token']);
+});
 
 test('loadConfig restricts the backend listener to loopback without restricting host URLs', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'acc-config-'));
